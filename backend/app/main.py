@@ -1,3 +1,4 @@
+import json
 from datetime import date
 from typing import Optional
 
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from . import bundling, listing, pricing
 from .db import Base, engine, get_db
-from .models import BannedKeyword, FeeRule, Shop, User
+from .models import BannedKeyword, FeeRule, SavedItem, Shop, User
 from .security import (create_token, current_user, hash_password,
                        require_admin, verify_password)
 
@@ -25,7 +26,6 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"],
 class RegisterIn(BaseModel):
     email: str
     password: str = Field(min_length=6)
-    experience_level: str = "beginner"
 
 
 @app.post("/api/auth/register")
@@ -33,7 +33,7 @@ def register(body: RegisterIn, db: Session = Depends(get_db)):
     if db.scalar(select(User).where(User.email == body.email)):
         raise HTTPException(409, "Email đã tồn tại")
     user = User(email=body.email, password_hash=hash_password(body.password),
-                experience_level=body.experience_level)
+                experience_level="unset")
     db.add(user)
     db.commit()
     return {"id": user.id, "email": user.email}
@@ -47,7 +47,7 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
     return {"access_token": create_token(user), "token_type": "bearer", "role": user.role}
 
 
-# ---------- Shop ----------
+# ---------- Me ----------
 class ShopIn(BaseModel):
     name: str
     category: str
@@ -55,6 +55,82 @@ class ShopIn(BaseModel):
     voucher_xtra: bool = False
 
 
+def _me(user: User, db: Session) -> dict:
+    shop = db.scalar(select(Shop).where(Shop.owner_id == user.id).order_by(Shop.id))
+    return {"id": user.id, "email": user.email, "role": user.role,
+            "experience_level": user.experience_level,
+            "onboarded": user.role == "admin" or (user.experience_level != "unset" and shop is not None),
+            "shop": None if not shop else {
+                "id": shop.id, "name": shop.name, "category": shop.category,
+                "freeship_xtra": shop.freeship_xtra, "voucher_xtra": shop.voucher_xtra}}
+
+
+@app.get("/api/me")
+def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _me(user, db)
+
+
+class OnboardIn(BaseModel):
+    experience_level: str = Field(pattern="^(beginner|some|experienced)$")
+    shop: ShopIn
+
+
+@app.put("/api/me/onboarding")
+def onboarding(body: OnboardIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    user.experience_level = body.experience_level
+    shop = db.scalar(select(Shop).where(Shop.owner_id == user.id).order_by(Shop.id))
+    if shop:
+        for k, v in body.shop.model_dump().items():
+            setattr(shop, k, v)
+    else:
+        db.add(Shop(owner_id=user.id, **body.shop.model_dump()))
+    db.commit()
+    return _me(user, db)
+
+
+@app.get("/api/categories")
+def categories(_: User = Depends(current_user), db: Session = Depends(get_db)):
+    return sorted({r for r in db.scalars(select(FeeRule.category))})
+
+
+# ---------- Saved history ----------
+class SaveIn(BaseModel):
+    kind: str = Field(pattern="^(pricing|listing)$")
+    title: str = Field(min_length=1, max_length=255)
+    payload: dict
+
+
+@app.get("/api/history")
+def history(kind: Optional[str] = None, limit: int = 20,
+            user: User = Depends(current_user), db: Session = Depends(get_db)):
+    q = select(SavedItem).where(SavedItem.user_id == user.id)
+    if kind:
+        q = q.where(SavedItem.kind == kind)
+    rows = db.scalars(q.order_by(SavedItem.id.desc()).limit(min(limit, 100))).all()
+    return [{"id": r.id, "kind": r.kind, "title": r.title, "payload": json.loads(r.payload),
+             "created_at": r.created_at.isoformat()} for r in rows]
+
+
+@app.post("/api/history")
+def save_history(body: SaveIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    item = SavedItem(user_id=user.id, kind=body.kind, title=body.title,
+                     payload=json.dumps(body.payload, ensure_ascii=False))
+    db.add(item)
+    db.commit()
+    return {"id": item.id}
+
+
+@app.delete("/api/history/{item_id}")
+def delete_history(item_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    item = db.get(SavedItem, item_id)
+    if not item or item.user_id != user.id:
+        raise HTTPException(404, "Không tìm thấy mục đã lưu")
+    db.delete(item)
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- Shop ----------
 @app.post("/api/shops")
 def create_shop(body: ShopIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     shop = Shop(owner_id=user.id, **body.model_dump())

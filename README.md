@@ -10,7 +10,7 @@ Hệ thống web hỗ trợ nhà bán hàng mới trên Shopee (đồ án tốt 
 
 ## Công nghệ
 - Backend: Python, FastAPI, SQLAlchemy, SQLite (đổi PostgreSQL qua `DATABASE_URL`)
-- Frontend: React, Vite
+- Frontend: React, Vite, React Router, lucide-react, font Be Vietnam Pro (đóng gói sẵn, chạy offline)
 
 ## Chạy backend
 ```powershell
@@ -43,3 +43,9 @@ cd backend
 python scripts/gen_orders.py 20000 80 don_hang_gia_lap.csv
 ```
 Sau đó upload file ở tab **Combo** và bấm "Chạy so sánh". Dữ liệu này là giả lập, cần ghi rõ trong báo cáo.
+
+## Luồng sử dụng
+1. Đăng ký, khảo sát mức độ am hiểu và thiết lập shop (ngành hàng, Freeship/Voucher Xtra).
+2. Tổng quan: theo dõi hành trình 4 bước và các mục đã lưu.
+3. Niêm yết sản phẩm, Định giá an toàn, Combo từ đơn hàng; kết quả có thể lưu lại và mở lại.
+4. Tài khoản Admin (tạo bởi `seed.py`) có thêm mục Quản trị để cấu hình bảng phí và từ khóa vi phạm.

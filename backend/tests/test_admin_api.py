@@ -37,3 +37,23 @@ def test_fee_add_and_delete():
     fid = c.get("/api/fees", headers=admin).json()[0]["id"]
     assert c.delete(f"/api/fees/{fid}", headers=admin).status_code == 200
     assert c.delete(f"/api/fees/{fid}", headers=admin).status_code == 404
+
+
+def test_onboarding_and_history_flow():
+    h = _login("n@x.vn", "seller")
+    me = c.get("/api/me", headers=h).json()
+    assert me["onboarded"] is False and me["shop"] is None
+    body = {"experience_level": "beginner",
+            "shop": {"name": "Shop A", "category": "Đồ chơi", "freeship_xtra": True, "voucher_xtra": False}}
+    me = c.put("/api/me/onboarding", json=body, headers=h).json()
+    assert me["onboarded"] is True and me["shop"]["freeship_xtra"] is True
+    body["shop"]["name"] = "Shop B"
+    assert c.put("/api/me/onboarding", json=body, headers=h).json()["shop"]["name"] == "Shop B"
+
+    sid = c.post("/api/history", json={"kind": "pricing", "title": "Áo thun", "payload": {"price": 1}}, headers=h).json()["id"]
+    items = c.get("/api/history?kind=pricing", headers=h).json()
+    assert items[0]["payload"] == {"price": 1}
+    other = _login("o@x.vn", "seller")
+    assert c.delete(f"/api/history/{sid}", headers=other).status_code == 404  # không xóa được của người khác
+    assert c.delete(f"/api/history/{sid}", headers=h).status_code == 200
+    assert c.post("/api/history", json={"kind": "x", "title": "t", "payload": {}}, headers=h).status_code == 422

@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from sqlalchemy import String, Float, Integer, Date, DateTime, ForeignKey, Boolean
+from sqlalchemy import String, Float, Integer, Date, DateTime, ForeignKey, Boolean, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .db import Base
 
@@ -47,3 +47,14 @@ class BannedKeyword(Base):
     keyword: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     severity: Mapped[str] = mapped_column(String(10), default="medium")  # low | medium | high
     reason: Mapped[str] = mapped_column(String(500), default="")
+
+
+class SavedItem(Base):
+    """Lịch sử người dùng lưu: kịch bản định giá (pricing) hoặc bản niêm yết (listing)."""
+    __tablename__ = "saved_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    payload: Mapped[str] = mapped_column(Text)  # JSON
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

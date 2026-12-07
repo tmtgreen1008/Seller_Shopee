@@ -74,13 +74,13 @@ export default function Bundling({ token }) {
           <input type="file" accept=".csv,.xlsx,.xlsm" onChange={(e) => setFile(e.target.files[0])} />
         </label>
         <label>Min support (0.02 = 2% số đơn)
-          <input type="number" step="0.01" min="0.001" max="1" value={params.min_support} onChange={setP('min_support')} />
+          <input type="number" step="any" min="0.001" max="1" value={params.min_support} onChange={setP('min_support')} />
         </label>
         <label>Min confidence
-          <input type="number" step="0.05" min="0" max="1" value={params.min_confidence} onChange={setP('min_confidence')} />
+          <input type="number" step="any" min="0" max="1" value={params.min_confidence} onChange={setP('min_confidence')} />
         </label>
         <label>Min lift
-          <input type="number" step="0.1" min="0" value={params.min_lift} onChange={setP('min_lift')} />
+          <input type="number" step="any" min="0" value={params.min_lift} onChange={setP('min_lift')} />
         </label>
         <button disabled={loading}>{loading ? 'Đang phân tích…' : 'Phân tích'}</button>
       </form>
@@ -139,7 +139,7 @@ export default function Bundling({ token }) {
                 </tbody>
               </table>
               <label>Giảm giá combo (0.05 = 5%)
-                <input type="number" step="0.01" min="0" max="0.99" value={discount} onChange={(e) => setDiscount(Number(e.target.value))} />
+                <input type="number" step="any" min="0" max="0.99" value={discount} onChange={(e) => setDiscount(Number(e.target.value))} />
               </label>
               <button onClick={exportXlsx}>Xuất Excel combo</button>
             </>

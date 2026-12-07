@@ -88,9 +88,9 @@ export default function App() {
         <label>Ngành hàng<input value={form.category} onChange={set('category')} required /></label>
         <label>Giá vốn (đ)<input type="number" value={form.cost} onChange={set('cost', true)} /></label>
         <label>Phí ship shop chịu (đ)<input type="number" value={form.shipping} onChange={set('shipping', true)} /></label>
-        <label>Biên lợi nhuận mục tiêu (0.1 = 10%)<input type="number" step="0.01" value={form.target_margin} onChange={set('target_margin', true)} /></label>
-        <label>Voucher shop (0.05 = 5%)<input type="number" step="0.01" value={form.voucher_rate} onChange={set('voucher_rate', true)} /></label>
-        <label>Tỷ lệ hoàn đơn<input type="number" step="0.01" value={form.return_rate} onChange={set('return_rate', true)} /></label>
+        <label>Biên lợi nhuận mục tiêu (0.1 = 10%)<input type="number" step="any" value={form.target_margin} onChange={set('target_margin', true)} /></label>
+        <label>Voucher shop (0.05 = 5%)<input type="number" step="any" value={form.voucher_rate} onChange={set('voucher_rate', true)} /></label>
+        <label>Tỷ lệ hoàn đơn<input type="number" step="any" value={form.return_rate} onChange={set('return_rate', true)} /></label>
         <label>Chi phí mỗi đơn hoàn (đ)<input type="number" value={form.return_cost} onChange={set('return_cost', true)} /></label>
         <button>Tính</button>
       </form>

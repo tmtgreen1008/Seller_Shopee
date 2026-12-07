@@ -39,7 +39,7 @@ export default function Admin({ token }) {
 
   const numSet = (k) => (e) => setFee({ ...fee, [k]: Number(e.target.value) })
   const rate = (k, label) => (
-    <label>{label} (0.08 = 8%)<input type="number" step="0.005" min="0" max="0.99" value={fee[k]} onChange={numSet(k)} /></label>
+    <label>{label} (0.08 = 8%)<input type="number" step="any" min="0" max="0.99" value={fee[k]} onChange={numSet(k)} /></label>
   )
 
   return (

@@ -1,9 +1,10 @@
 """Phân hệ 4: khai phá luật kết hợp (FP-Growth) và xuất Excel combo."""
 import io
+import statistics
 import time
 
 import pandas as pd
-from mlxtend.frequent_patterns import association_rules, fpgrowth
+from mlxtend.frequent_patterns import apriori, association_rules, fpgrowth
 from mlxtend.preprocessing import TransactionEncoder
 
 # Tên cột có thể gặp trong file đơn hàng xuất từ Shopee (so khớp không phân biệt hoa thường)
@@ -92,3 +93,35 @@ def export_combos_xlsx(rules: list[dict], discount_pct: float = 0.05) -> bytes:
     out = io.BytesIO()
     pd.DataFrame(rows).to_excel(out, index=False, sheet_name="Combo")
     return out.getvalue()
+
+
+def _onehot(transactions: list[list[str]]) -> pd.DataFrame:
+    te = TransactionEncoder()
+    return pd.DataFrame(te.fit(transactions).transform(transactions), columns=te.columns_)
+
+
+def benchmark(transactions: list[list[str]], supports: list[float], repeats: int = 3) -> dict:
+    """So sánh FP-Growth và Apriori trên cùng dữ liệu: thời gian (trung vị) và tính nhất quán kết quả."""
+    if len(transactions) < 2:
+        return {"n_orders": len(transactions), "n_items": 0, "rows": []}
+    onehot = _onehot(transactions)
+    rows = []
+    for sup in supports:
+        times, results = {}, {}
+        for name, fn in (("fpgrowth", fpgrowth), ("apriori", apriori)):
+            runs = []
+            for _ in range(max(1, repeats)):
+                t0 = time.perf_counter()
+                res = fn(onehot, min_support=sup, use_colnames=True)
+                runs.append((time.perf_counter() - t0) * 1000)
+            times[name] = round(statistics.median(runs), 2)
+            results[name] = {frozenset(i) for i in res["itemsets"]}
+        rows.append({
+            "min_support": sup,
+            "n_itemsets": len(results["fpgrowth"]),
+            "fpgrowth_ms": times["fpgrowth"],
+            "apriori_ms": times["apriori"],
+            "speedup": round(times["apriori"] / times["fpgrowth"], 2) if times["fpgrowth"] > 0 else None,
+            "same_result": results["fpgrowth"] == results["apriori"],
+        })
+    return {"n_orders": len(transactions), "n_items": onehot.shape[1], "rows": rows}

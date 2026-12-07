@@ -179,6 +179,21 @@ async def analyze_orders(file: UploadFile = File(...), min_support: float = 0.02
     return bundling.mine_rules(tx, min_support, min_confidence, min_lift)
 
 
+@app.post("/api/bundling/benchmark")
+async def benchmark_algorithms(file: UploadFile = File(...),
+                               supports: str = "0.1,0.05,0.02,0.01",
+                               _: User = Depends(current_user)):
+    try:
+        sups = sorted({float(x) for x in supports.split(",") if x.strip()}, reverse=True)
+        if not sups or any(not 0 < x <= 1 for x in sups) or len(sups) > 8:
+            raise ValueError("supports phải là 1-8 giá trị trong (0, 1]")
+        df = bundling.read_orders(await file.read(), file.filename or "")
+        tx = bundling.build_transactions(df)
+    except Exception as e:
+        raise HTTPException(422, f"Không thể chạy so sánh: {e}")
+    return bundling.benchmark(tx, sups)
+
+
 class ExportIn(BaseModel):
     rules: list[dict]
     discount_pct: float = Field(0.05, ge=0, lt=1)

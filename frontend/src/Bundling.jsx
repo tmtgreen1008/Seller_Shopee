@@ -9,6 +9,8 @@ export default function Bundling({ token }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [bench, setBench] = useState(null)
+  const [supports, setSupports] = useState('0.1,0.05,0.02,0.01')
 
   const headers = { Authorization: `Bearer ${token}` }
   const setP = (k) => (e) => setParams({ ...params, [k]: Number(e.target.value) })
@@ -25,6 +27,23 @@ export default function Bundling({ token }) {
       const d = await r.json()
       if (!r.ok) setError(d.detail)
       else setData(d)
+    } catch {
+      setError('Không kết nối được backend')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function runBenchmark() {
+    if (!file) return setError('Hãy chọn file đơn hàng (.csv hoặc .xlsx)')
+    setError(''); setLoading(true); setBench(null)
+    const fd = new FormData()
+    fd.append('file', file)
+    try {
+      const r = await fetch(`${API}/bundling/benchmark?supports=${encodeURIComponent(supports)}`, { method: 'POST', headers, body: fd })
+      const d = await r.json()
+      if (!r.ok) setError(d.detail)
+      else setBench(d)
     } catch {
       setError('Không kết nối được backend')
     } finally {
@@ -66,6 +85,32 @@ export default function Bundling({ token }) {
         <button disabled={loading}>{loading ? 'Đang phân tích…' : 'Phân tích'}</button>
       </form>
       {error && <p className="err">{error}</p>}
+
+      <section>
+        <h3>So sánh FP-Growth và Apriori</h3>
+        <label>Các mức min support (cách nhau bằng dấu phẩy, tối đa 8)
+          <input value={supports} onChange={(e) => setSupports(e.target.value)} />
+        </label>
+        <button type="button" disabled={loading} onClick={runBenchmark}>Chạy so sánh trên file đã chọn</button>
+        {bench && (
+          bench.rows.length === 0 ? <p>Dữ liệu quá ít để so sánh.</p> : (
+            <>
+              <p><small>{bench.n_orders} đơn, {bench.n_items} sản phẩm. Thời gian là trung vị của 3 lần chạy.</small></p>
+              <table>
+                <thead><tr><th>Min support</th><th>Số tập phổ biến</th><th>FP-Growth (ms)</th><th>Apriori (ms)</th><th>Apriori / FP-Growth</th><th>Kết quả giống nhau</th></tr></thead>
+                <tbody>
+                  {bench.rows.map((r) => (
+                    <tr key={r.min_support}>
+                      <td>{r.min_support}</td><td>{r.n_itemsets}</td><td>{r.fpgrowth_ms}</td><td>{r.apriori_ms}</td>
+                      <td>{r.speedup ?? '-'}×</td><td>{r.same_result ? '✓' : '✗'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )
+        )}
+      </section>
 
       {data && (
         <section>

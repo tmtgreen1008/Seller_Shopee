@@ -36,3 +36,10 @@ npm run dev
 cd backend
 pytest
 ```
+
+## Dữ liệu giả lập để đánh giá thuật toán
+```powershell
+cd backend
+python scripts/gen_orders.py 20000 80 don_hang_gia_lap.csv
+```
+Sau đó upload file ở tab **Combo** và bấm "Chạy so sánh". Dữ liệu này là giả lập, cần ghi rõ trong báo cáo.

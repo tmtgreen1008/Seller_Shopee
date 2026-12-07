@@ -45,3 +45,12 @@ def test_export_xlsx_roundtrip():
     df = pd.read_excel(io.BytesIO(data))
     assert len(df) == 1  # A+B chỉ xuất 1 lần dù có luật 2 chiều
     assert df.loc[0, "Số lượng SP"] == 2
+
+
+def test_benchmark_both_algorithms_agree():
+    tx = bundling.build_transactions(_orders())
+    res = bundling.benchmark(tx, [0.5, 0.2], repeats=2)
+    assert res["n_orders"] == 10 and res["n_items"] == 3
+    assert len(res["rows"]) == 2
+    assert all(r["same_result"] for r in res["rows"])
+    assert res["rows"][0]["n_itemsets"] <= res["rows"][1]["n_itemsets"]

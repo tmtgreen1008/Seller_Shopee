@@ -8,7 +8,11 @@ LƯU Ý: tỷ lệ phí bên dưới là SỐ LIỆU MẪU để demo, KHÔNG ph
 Hãy đối chiếu với chính sách Shopee hiện hành rồi sửa qua trang Admin / API /api/fees.
 """
 import os
+import sys
 from datetime import date
+
+if hasattr(sys.stdout, "reconfigure"):  # console Windows không phải UTF-8 vẫn in được tiếng Việt
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from sqlalchemy import select
 

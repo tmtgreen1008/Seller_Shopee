@@ -50,6 +50,8 @@ Sau đó upload file ở tab **Combo** và bấm "Chạy so sánh". Dữ liệu 
 2. Tổng quan: theo dõi hành trình 4 bước và các mục đã lưu.
 3. Niêm yết sản phẩm, Định giá an toàn, Combo từ đơn hàng; kết quả có thể lưu lại và mở lại.
 4. Sản phẩm và Gửi kho FBS: khai báo SKU, khối lượng, kích thước, tồn kho FBS; so sánh FBS với tự giao; lập kế hoạch gửi kho từ file đơn hàng có cột ngày đặt hàng.
-5. Tài khoản Admin (tạo bởi `seed.py`) có thêm mục Quản trị để cấu hình bảng phí sàn, biểu phí FBS và từ khóa vi phạm.
+5. Tài khoản Admin (tạo bởi `seed.py`) có thêm mục Quản trị gồm 6 tab: Tổng quan (số liệu hệ thống), Bảng phí sàn (đánh dấu dòng đang áp dụng / sắp áp dụng / lịch sử), Phí FBS, Từ khóa vi phạm (tìm, sửa, nhập hàng loạt), Người dùng (khóa / mở khóa, cấp quyền quản trị) và Nhật ký (ghi lại mọi thay đổi của quản trị viên).
+
+Lưu ý: dự án chưa dùng migration. Khi cập nhật mã có thay đổi bảng dữ liệu, hãy xóa `backend/launchpad.db` rồi chạy lại `python seed.py`.
 
 Biểu phí FBS trong `seed.py` là số liệu mẫu, cần đối chiếu biểu phí FBS hiện hành.

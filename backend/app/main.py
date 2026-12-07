@@ -6,12 +6,12 @@ from fastapi import Depends, FastAPI, File, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import bundling, fbs, listing, pricing
 from .db import Base, engine, get_db
-from .models import BannedKeyword, FbsConfig, FeeRule, Product, SavedItem, Shop, User
+from .models import AuditLog, BannedKeyword, FbsConfig, FeeRule, Product, SavedItem, Shop, User
 from .security import (create_token, current_user, hash_password,
                        require_admin, verify_password)
 
@@ -20,6 +20,11 @@ Base.metadata.create_all(engine)
 app = FastAPI(title="Shopee Launchpad API")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"],
                    allow_methods=["*"], allow_headers=["*"])
+
+
+def audit(db: Session, actor: User, action: str, detail: str = "") -> None:
+    """Ghi nhật ký; commit do nơi gọi thực hiện cùng thay đổi chính."""
+    db.add(AuditLog(actor_email=actor.email, action=action, detail=detail[:1000]))
 
 
 # ---------- Auth ----------
@@ -44,13 +49,15 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
     user = db.scalar(select(User).where(User.email == form.username))
     if not user or not verify_password(form.password, user.password_hash):
         raise HTTPException(401, "Sai email hoặc mật khẩu")
+    if not user.is_active:
+        raise HTTPException(403, "Tài khoản đã bị khóa. Hãy liên hệ quản trị viên.")
     return {"access_token": create_token(user), "token_type": "bearer", "role": user.role}
 
 
 # ---------- Me ----------
 class ShopIn(BaseModel):
-    name: str
-    category: str
+    name: str = Field(min_length=1, max_length=120)
+    category: str = Field(min_length=1, max_length=120)
     freeship_xtra: bool = False
     voucher_xtra: bool = False
     uses_fbs: bool = False
@@ -150,7 +157,7 @@ def list_shops(user: User = Depends(current_user), db: Session = Depends(get_db)
 
 # ---------- Fee rules (Admin) ----------
 class FeeRuleIn(BaseModel):
-    category: str
+    category: str = Field(min_length=1, max_length=100)
     commission_rate: float = Field(ge=0, lt=1)
     payment_rate: float = Field(0.05, ge=0, lt=1)
     freeship_xtra_rate: float = Field(0, ge=0, lt=1)
@@ -168,14 +175,35 @@ def _latest_rule(db: Session, category: str) -> Optional[FeeRule]:
 
 @app.get("/api/fees")
 def list_fees(_: User = Depends(current_user), db: Session = Depends(get_db)):
-    return [{c.name: getattr(r, c.name) for c in FeeRule.__table__.columns}
-            for r in db.scalars(select(FeeRule).order_by(FeeRule.category, FeeRule.effective_date.desc()))]
+    rows = db.scalars(select(FeeRule).order_by(FeeRule.category, FeeRule.effective_date.desc(), FeeRule.id.desc())).all()
+    today, seen, out = date.today(), set(), []
+    for r in rows:
+        d = {c.name: getattr(r, c.name) for c in FeeRule.__table__.columns}
+        if r.effective_date > today:
+            d["state"] = "upcoming"
+        elif r.category not in seen:
+            d["state"] = "active"
+            seen.add(r.category)
+        else:
+            d["state"] = "history"
+        out.append(d)
+    return out
 
 
 @app.post("/api/fees")
-def add_fee(body: FeeRuleIn, _: User = Depends(require_admin), db: Session = Depends(get_db)):
-    rule = FeeRule(**body.model_dump())
+def add_fee(body: FeeRuleIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    data = body.model_dump()
+    data["category"] = " ".join(body.category.split())
+    if not data["category"]:
+        raise HTTPException(422, "Tên ngành hàng không được để trống")
+    if db.scalar(select(FeeRule).where(FeeRule.category == data["category"],
+                                       FeeRule.effective_date == body.effective_date)):
+        raise HTTPException(409, f"Ngành '{data['category']}' đã có dòng phí hiệu lực ngày {body.effective_date:%d/%m/%Y}. Hãy chọn ngày khác.")
+    rule = FeeRule(**data)
     db.add(rule)
+    audit(db, admin, "fee.add", f"{rule.category}, hiệu lực {rule.effective_date}: cố định {rule.commission_rate:.1%}, "
+          f"thanh toán {rule.payment_rate:.1%}, Freeship {rule.freeship_xtra_rate:.1%}, "
+          f"Voucher {rule.voucher_xtra_rate:.1%}, phí/đơn {rule.fixed_fee:,.0f}đ")
     db.commit()
     return {"id": rule.id}
 
@@ -225,22 +253,84 @@ def list_banned(_: User = Depends(current_user), db: Session = Depends(get_db)):
 
 
 @app.delete("/api/compliance/keywords/{kid}")
-def delete_banned(kid: int, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+def delete_banned(kid: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     row = db.get(BannedKeyword, kid)
     if not row:
         raise HTTPException(404, "Không tìm thấy từ khóa")
+    audit(db, admin, "keyword.delete", f"{row.keyword} ({row.severity})")
     db.delete(row)
     db.commit()
     return {"ok": True}
 
 
+def _kw_exists(db: Session, keyword: str, exclude: Optional[int] = None) -> bool:
+    q = select(BannedKeyword).where(func.lower(BannedKeyword.keyword) == keyword.lower())
+    if exclude:
+        q = q.where(BannedKeyword.id != exclude)
+    return db.scalar(q) is not None
+
+
 @app.post("/api/compliance/keywords")
-def add_banned(body: BannedIn, _: User = Depends(require_admin), db: Session = Depends(get_db)):
-    if db.scalar(select(BannedKeyword).where(BannedKeyword.keyword == body.keyword)):
+def add_banned(body: BannedIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    kw = " ".join(body.keyword.split())
+    if not kw:
+        raise HTTPException(422, "Từ khóa không được để trống")
+    if _kw_exists(db, kw):
         raise HTTPException(409, "Từ khóa đã tồn tại")
-    db.add(BannedKeyword(**body.model_dump()))
+    db.add(BannedKeyword(keyword=kw, severity=body.severity, reason=body.reason.strip()))
+    audit(db, admin, "keyword.add", f"{kw} ({body.severity})")
     db.commit()
     return {"ok": True}
+
+
+@app.put("/api/compliance/keywords/{kid}")
+def update_banned(kid: int, body: BannedIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    row = db.get(BannedKeyword, kid)
+    if not row:
+        raise HTTPException(404, "Không tìm thấy từ khóa")
+    kw = " ".join(body.keyword.split())
+    if not kw:
+        raise HTTPException(422, "Từ khóa không được để trống")
+    if _kw_exists(db, kw, exclude=kid):
+        raise HTTPException(409, "Từ khóa đã tồn tại")
+    audit(db, admin, "keyword.update", f"{row.keyword} ({row.severity}) → {kw} ({body.severity})")
+    row.keyword, row.severity, row.reason = kw, body.severity, body.reason.strip()
+    db.commit()
+    return {"ok": True}
+
+
+class BulkIn(BaseModel):
+    text: str = Field(max_length=200_000)
+
+
+SEVERITY_ALIASES = {"low": "low", "nhẹ": "low", "medium": "medium", "vừa": "medium", "high": "high", "nặng": "high"}
+
+
+@app.post("/api/compliance/keywords/bulk")
+def bulk_banned(body: BulkIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Mỗi dòng: từ khóa, mức độ (nhẹ/vừa/nặng, tùy chọn), lý do (tùy chọn)."""
+    added, skipped, errors = 0, 0, []
+    seen = {k.lower() for k in db.scalars(select(BannedKeyword.keyword))}
+    for n, line in enumerate(body.text.splitlines(), 1):
+        if not line.strip():
+            continue
+        parts = [p.strip() for p in line.split(",", 2)]
+        kw = " ".join(parts[0].split())
+        sev_raw = parts[1].lower() if len(parts) > 1 and parts[1] else "medium"
+        sev = SEVERITY_ALIASES.get(sev_raw)
+        if not kw or not sev:
+            errors.append(f"Dòng {n}: " + ("thiếu từ khóa" if not kw else f"mức độ '{parts[1]}' không hợp lệ"))
+            continue
+        if kw.lower() in seen:
+            skipped += 1
+            continue
+        seen.add(kw.lower())
+        db.add(BannedKeyword(keyword=kw, severity=sev, reason=parts[2] if len(parts) > 2 else ""))
+        added += 1
+    if added:
+        audit(db, admin, "keyword.bulk", f"Nhập hàng loạt: thêm {added}, bỏ qua {skipped} từ trùng")
+    db.commit()
+    return {"added": added, "skipped": skipped, "errors": errors[:20]}
 
 
 # ---------- Smart Bundling ----------
@@ -285,10 +375,13 @@ def export_combos(body: ExportIn, _: User = Depends(current_user)):
 
 
 @app.delete("/api/fees/{fid}")
-def delete_fee(fid: int, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+def delete_fee(fid: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     row = db.get(FeeRule, fid)
     if not row:
         raise HTTPException(404, "Không tìm thấy dòng phí")
+    audit(db, admin, "fee.delete", f"{row.category}, hiệu lực {row.effective_date}: cố định {row.commission_rate:.1%}, "
+          f"thanh toán {row.payment_rate:.1%}, Freeship {row.freeship_xtra_rate:.1%}, "
+          f"Voucher {row.voucher_xtra_rate:.1%}, phí/đơn {row.fixed_fee:,.0f}đ")
     db.delete(row)
     db.commit()
     return {"ok": True}
@@ -396,20 +489,25 @@ def fbs_configs(_: User = Depends(require_admin), db: Session = Depends(get_db))
 
 
 @app.post("/api/fbs/configs")
-def add_fbs_config(body: FbsConfigIn, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+def add_fbs_config(body: FbsConfigIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    if db.scalar(select(FbsConfig).where(FbsConfig.effective_date == body.effective_date)):
+        raise HTTPException(409, f"Đã có biểu phí FBS hiệu lực ngày {body.effective_date:%d/%m/%Y}. Hãy chọn ngày khác hoặc xóa phiên bản cũ.")
     data = body.model_dump()
     data["tiers"] = json.dumps(sorted(data["tiers"], key=lambda t: t["max_weight_g"]))
     c = FbsConfig(**data)
     db.add(c)
+    audit(db, admin, "fbs.add", f"Biểu phí FBS hiệu lực {c.effective_date}, {len(body.tiers)} bậc, "
+          f"lưu kho {c.storage_per_m3_day:,.0f}đ/m³/ngày")
     db.commit()
     return {"id": c.id}
 
 
 @app.delete("/api/fbs/configs/{cid}")
-def delete_fbs_config(cid: int, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+def delete_fbs_config(cid: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     c = db.get(FbsConfig, cid)
     if not c:
         raise HTTPException(404, "Không tìm thấy biểu phí")
+    audit(db, admin, "fbs.delete", f"Biểu phí FBS hiệu lực {c.effective_date}")
     db.delete(c)
     db.commit()
     return {"ok": True}
@@ -537,3 +635,63 @@ def delete_product(pid: int, user: User = Depends(current_user), db: Session = D
     db.delete(_own_product(db, user, pid))
     db.commit()
     return {"ok": True}
+
+
+# ---------- Admin: tổng quan, người dùng, nhật ký ----------
+@app.get("/api/admin/stats")
+def admin_stats(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    def count(model, *where):
+        return db.scalar(select(func.count()).select_from(model).where(*where)) or 0
+    by_cat = db.execute(select(Shop.category, func.count()).group_by(Shop.category).order_by(func.count().desc())).all()
+    return {
+        "sellers": count(User, User.role == "seller"), "admins": count(User, User.role == "admin"),
+        "locked": count(User, User.is_active.is_(False)),
+        "shops": count(Shop), "fbs_shops": count(Shop, Shop.uses_fbs.is_(True)),
+        "products": count(Product),
+        "saved_pricing": count(SavedItem, SavedItem.kind == "pricing"),
+        "saved_listing": count(SavedItem, SavedItem.kind == "listing"),
+        "categories": len({c for c in db.scalars(select(FeeRule.category))}),
+        "keywords": count(BannedKeyword),
+        "shops_by_category": [{"category": c, "count": n} for c, n in by_cat],
+    }
+
+
+@app.get("/api/admin/users")
+def admin_users(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    shops = {s.owner_id: s for s in db.scalars(select(Shop).order_by(Shop.id.desc()))}
+    saved = dict(db.execute(select(SavedItem.user_id, func.count()).group_by(SavedItem.user_id)).all())
+    return [{"id": u.id, "email": u.email, "role": u.role, "is_active": u.is_active,
+             "created_at": u.created_at.isoformat(),
+             "shop": shops[u.id].name if u.id in shops else None,
+             "category": shops[u.id].category if u.id in shops else None,
+             "saved": saved.get(u.id, 0)}
+            for u in db.scalars(select(User).order_by(User.id))]
+
+
+class UserPatch(BaseModel):
+    role: Optional[str] = Field(None, pattern="^(seller|admin)$")
+    is_active: Optional[bool] = None
+
+
+@app.put("/api/admin/users/{uid}")
+def admin_update_user(uid: int, body: UserPatch, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    u = db.get(User, uid)
+    if not u:
+        raise HTTPException(404, "Không tìm thấy người dùng")
+    if u.id == admin.id:
+        raise HTTPException(400, "Bạn không thể tự đổi quyền hoặc khóa tài khoản của chính mình")
+    if body.role and body.role != u.role:
+        audit(db, admin, "user.role", f"{u.email}: {u.role} → {body.role}")
+        u.role = body.role
+    if body.is_active is not None and body.is_active != u.is_active:
+        audit(db, admin, "user.lock" if not body.is_active else "user.unlock", u.email)
+        u.is_active = body.is_active
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/admin/audit")
+def admin_audit(limit: int = 100, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    rows = db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(max(1, min(limit, 500))))
+    return [{"id": r.id, "actor": r.actor_email, "action": r.action, "detail": r.detail,
+             "created_at": r.created_at.isoformat()} for r in rows]

@@ -11,6 +11,7 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20), default="seller")  # seller | admin
     experience_level: Mapped[str] = mapped_column(String(20), default="beginner")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     shops: Mapped[list["Shop"]] = relationship(back_populates="owner")
 
@@ -89,3 +90,13 @@ class Product(Base):
     width_cm: Mapped[float] = mapped_column(Float, default=0.0)
     height_cm: Mapped[float] = mapped_column(Float, default=0.0)
     stock_fbs: Mapped[float] = mapped_column(Float, default=0.0)  # tồn hiện có trong kho FBS
+
+
+class AuditLog(Base):
+    """Nhật ký thao tác của Admin: ai làm gì, lúc nào."""
+    __tablename__ = "audit_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_email: Mapped[str] = mapped_column(String(255))
+    action: Mapped[str] = mapped_column(String(50), index=True)
+    detail: Mapped[str] = mapped_column(String(1000), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

@@ -93,3 +93,48 @@ def test_fbs_endpoints_and_product_isolation():
     assert row["storage_cost_month"] is not None
     bad = c.post("/api/fbs/plan", files={"file": ("o.csv", b"Ten san pham\nA", "text/csv")}, headers=seller)
     assert bad.status_code == 422
+
+
+def test_admin_users_stats_audit_and_constraints():
+    admin, seller = _login("ua@x.vn", "admin"), _login("us@x.vn", "seller")
+    assert c.get("/api/admin/users", headers=seller).status_code == 403
+    users = c.get("/api/admin/users", headers=admin).json()
+    me_id = next(u["id"] for u in users if u["email"] == "ua@x.vn")
+    sid = next(u["id"] for u in users if u["email"] == "us@x.vn")
+    assert c.put(f"/api/admin/users/{me_id}", json={"is_active": False}, headers=admin).status_code == 400
+
+    # khóa: token cũ bị từ chối và không đăng nhập lại được
+    assert c.put(f"/api/admin/users/{sid}", json={"is_active": False}, headers=admin).status_code == 200
+    assert c.get("/api/me", headers=seller).status_code == 401
+    assert c.post("/api/auth/login", data={"username": "us@x.vn", "password": "secret123"}).status_code == 403
+    assert c.put(f"/api/admin/users/{sid}", json={"is_active": True, "role": "admin"}, headers=admin).status_code == 200
+    assert c.get("/api/admin/stats", headers=seller).status_code == 200  # token cũ dùng lại được, nay là admin
+
+    # ràng buộc phí: chuẩn hóa tên ngành, chặn trùng ngành + ngày, đánh dấu dòng đang áp dụng
+    f = {"category": "  Ngành   Thử ", "commission_rate": 0.1, "effective_date": "2026-01-01"}
+    assert c.post("/api/fees", json=f, headers=admin).status_code == 200
+    assert c.post("/api/fees", json={**f, "category": "Ngành Thử"}, headers=admin).status_code == 409
+    assert c.post("/api/fees", json={**f, "category": "Ngành Thử", "effective_date": "2026-06-01"}, headers=admin).status_code == 200
+    assert c.post("/api/fees", json={**f, "category": "Ngành Thử", "effective_date": "2999-01-01"}, headers=admin).status_code == 200
+    states = {r["effective_date"]: r["state"] for r in c.get("/api/fees", headers=admin).json() if r["category"] == "Ngành Thử"}
+    assert states == {"2999-01-01": "upcoming", "2026-06-01": "active", "2026-01-01": "history"}
+
+    cfg = {"tiers": [{"max_weight_g": 500, "fee": 8000}], "effective_date": "2026-02-02"}
+    assert c.post("/api/fbs/configs", json=cfg, headers=admin).status_code == 200
+    assert c.post("/api/fbs/configs", json=cfg, headers=admin).status_code == 409
+
+    # từ khóa: sửa, trùng không phân biệt hoa thường, nhập hàng loạt
+    c.post("/api/compliance/keywords", json={"keyword": "Từ A"}, headers=admin)
+    assert c.post("/api/compliance/keywords", json={"keyword": "từ a"}, headers=admin).status_code == 409
+    kid = next(k["id"] for k in c.get("/api/compliance/keywords", headers=admin).json() if k["keyword"] == "Từ A")
+    assert c.put(f"/api/compliance/keywords/{kid}", json={"keyword": "Từ B", "severity": "high"}, headers=admin).status_code == 200
+    r = c.post("/api/compliance/keywords/bulk", json={"text": "từ b, nặng\nmới 1, nhẹ, lý do, có phẩy\nmới 2\n\nmới 3, sai-mức"}, headers=admin).json()
+    assert r["added"] == 2 and r["skipped"] == 1 and len(r["errors"]) == 1
+    kws = {k["keyword"]: k for k in c.get("/api/compliance/keywords", headers=admin).json()}
+    assert kws["mới 1"]["severity"] == "low" and kws["mới 1"]["reason"] == "lý do, có phẩy"
+
+    actions = [a["action"] for a in c.get("/api/admin/audit", headers=admin).json()]
+    for a in ("user.lock", "user.unlock", "user.role", "fee.add", "fbs.add", "keyword.update", "keyword.bulk"):
+        assert a in actions
+    st = c.get("/api/admin/stats", headers=admin).json()
+    assert st["admins"] >= 2 and st["keywords"] >= 3

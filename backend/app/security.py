@@ -36,6 +36,8 @@ def current_user(token: str = Depends(oauth2), db: Session = Depends(get_db)) ->
         raise HTTPException(401, "Token không hợp lệ")
     if not user:
         raise HTTPException(401, "Không tìm thấy người dùng")
+    if not user.is_active:
+        raise HTTPException(401, "Tài khoản đã bị khóa")
     return user
 
 

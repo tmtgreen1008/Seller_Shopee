@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Plus, Trash2, X } from 'lucide-react'
-import { api, vnd } from '../api'
+import { api, fmtDate, vnd } from '../api'
 import { Alert, Empty, Field, NumberInput, useToast } from '../ui'
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -35,10 +35,12 @@ export default function AdminFbs() {
   }
 
   async function remove(c) {
-    if (!window.confirm(`Xóa biểu phí FBS hiệu lực ${c.effective_date}?`)) return
+    if (!window.confirm(`Xóa biểu phí FBS hiệu lực ${fmtDate(c.effective_date)}? Nội dung vẫn được ghi trong Nhật ký.`)) return
     try { await api(`/fbs/configs/${c.id}`, { method: 'DELETE' }); toast('Đã xóa biểu phí'); load() }
     catch (err) { setError(err.message) }
   }
+
+  const activeId = list.find((c) => c.effective_date <= today())?.id
 
   return (
     <>
@@ -83,17 +85,17 @@ export default function AdminFbs() {
           <h2>Các phiên bản</h2>
           {!form && <button className="btn" onClick={() => setForm(blank(list[0]))}><Plus size={16} />Phiên bản mới</button>}
         </div>
-        {list.length === 0 ? <Empty title="Chưa có biểu phí FBS">Người bán chưa thể tính phí FBS cho tới khi có ít nhất một phiên bản.</Empty> : list.map((c, i) => (
+        {list.length === 0 ? <Empty title="Chưa có biểu phí FBS">Người bán chưa thể tính phí FBS cho tới khi có ít nhất một phiên bản.</Empty> : list.map((c) => (
           <div className="hist" key={c.id} style={{ alignItems: 'flex-start' }}>
             <div>
-              <b>Hiệu lực {c.effective_date}</b>{i === 0 && <span className="badge ok" style={{ marginLeft: 8 }}>Mới nhất</span>}
+              <b>Hiệu lực từ {fmtDate(c.effective_date)}</b>{c.id === activeId && <span className="badge ok" style={{ marginLeft: 8 }}>Đang áp dụng</span>}{c.effective_date > today() && <span className="badge warn" style={{ marginLeft: 8 }}>Sắp áp dụng</span>}
               <div className="muted-2" style={{ fontSize: '.88rem', marginTop: 4 }}>
                 Xử lý: {c.tiers.map((t) => `≤${t.max_weight_g}g ${vnd(t.fee)}`).join(', ')}; thêm {vnd(c.extra_per_500g)}/500g.
                 Lưu kho {vnd(c.storage_per_m3_day)}/m³/ngày, sau {c.long_term_after_days} ngày thêm {vnd(c.long_term_per_m3_day)}. Nhập kho {vnd(c.inbound_per_unit)}/đơn vị.
               </div>
               {c.note && <small className="muted">{c.note}</small>}
             </div>
-            <button className="btn danger sm" aria-label={`Xóa biểu phí ${c.effective_date}`} onClick={() => remove(c)}><Trash2 size={15} /></button>
+            <button className="btn danger sm" aria-label={`Xóa biểu phí hiệu lực ${fmtDate(c.effective_date)}`} onClick={() => remove(c)}><Trash2 size={15} /></button>
           </div>
         ))}
       </section>

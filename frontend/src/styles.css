@@ -224,3 +224,11 @@ td.r, th.r { text-align: right; }
   .choice { grid-template-columns: 1fr; }
 }
 td { white-space: nowrap; } td.wrap { white-space: normal; min-width: 180px; }
+th.act, td.act { position: sticky; right: 0; background: var(--surface); text-align: right; white-space: nowrap; }
+tbody tr:hover td.act { background: #fafbfc; }
+td.act .btn + .btn { margin-left: 4px; }
+td .input, td .select { min-width: 120px; }
+.tabs { overflow-x: auto; }
+.tabs button { white-space: nowrap; }
+.tabs { scrollbar-width: none; }
+th.act.flow, td.act.flow { position: static; }

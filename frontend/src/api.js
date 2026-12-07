@@ -58,3 +58,8 @@ export function download(blob, filename) {
 
 export const vnd = (n) => `${Math.round(n).toLocaleString('vi-VN')}đ`
 export const pct = (x, d = 1) => `${(x * 100).toFixed(d)}%`
+
+// Ngày do API trả về: 'YYYY-MM-DD' (ngày hiệu lực) hoặc thời điểm UTC không kèm múi giờ
+const asDate = (iso) => new Date(iso.length <= 10 ? iso + 'T00:00:00' : /Z|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + 'Z')
+export const fmtDate = (iso) => asDate(iso).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
+export const fmtDateTime = (iso) => asDate(iso).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })

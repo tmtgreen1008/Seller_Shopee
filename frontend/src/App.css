@@ -1,0 +1,8 @@
+main { max-width: 520px; margin: 2rem auto; font-family: system-ui, sans-serif; }
+form, main > input { display: grid; gap: .6rem; }
+main > input, main > button { display: block; width: 100%; margin-bottom: .5rem; }
+label { display: grid; gap: .2rem; font-size: .9rem; }
+input { padding: .5rem; }
+button { padding: .6rem; cursor: pointer; }
+section { margin-top: 1.5rem; padding: 1rem; border: 1px solid #ddd; border-radius: 8px; }
+.err { color: #dc2626; }

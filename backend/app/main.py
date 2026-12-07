@@ -1,0 +1,140 @@
+from datetime import date
+from typing import Optional
+
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import pricing
+from .db import Base, engine, get_db
+from .models import FeeRule, Shop, User
+from .security import (create_token, current_user, hash_password,
+                       require_admin, verify_password)
+
+Base.metadata.create_all(engine)
+
+app = FastAPI(title="Shopee Launchpad API")
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"],
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+# ---------- Auth ----------
+class RegisterIn(BaseModel):
+    email: str
+    password: str = Field(min_length=6)
+    experience_level: str = "beginner"
+
+
+@app.post("/api/auth/register")
+def register(body: RegisterIn, db: Session = Depends(get_db)):
+    if db.scalar(select(User).where(User.email == body.email)):
+        raise HTTPException(409, "Email đã tồn tại")
+    user = User(email=body.email, password_hash=hash_password(body.password),
+                experience_level=body.experience_level)
+    db.add(user)
+    db.commit()
+    return {"id": user.id, "email": user.email}
+
+
+@app.post("/api/auth/login")
+def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.email == form.username))
+    if not user or not verify_password(form.password, user.password_hash):
+        raise HTTPException(401, "Sai email hoặc mật khẩu")
+    return {"access_token": create_token(user), "token_type": "bearer", "role": user.role}
+
+
+# ---------- Shop ----------
+class ShopIn(BaseModel):
+    name: str
+    category: str
+    freeship_xtra: bool = False
+    voucher_xtra: bool = False
+
+
+@app.post("/api/shops")
+def create_shop(body: ShopIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    shop = Shop(owner_id=user.id, **body.model_dump())
+    db.add(shop)
+    db.commit()
+    return {"id": shop.id, **body.model_dump()}
+
+
+@app.get("/api/shops")
+def list_shops(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Shop).where(Shop.owner_id == user.id)).all()
+    return [{"id": s.id, "name": s.name, "category": s.category,
+             "freeship_xtra": s.freeship_xtra, "voucher_xtra": s.voucher_xtra} for s in rows]
+
+
+# ---------- Fee rules (Admin) ----------
+class FeeRuleIn(BaseModel):
+    category: str
+    commission_rate: float = Field(ge=0, lt=1)
+    payment_rate: float = Field(0.05, ge=0, lt=1)
+    freeship_xtra_rate: float = Field(0, ge=0, lt=1)
+    voucher_xtra_rate: float = Field(0, ge=0, lt=1)
+    fixed_fee: float = Field(0, ge=0)
+    effective_date: date = Field(default_factory=date.today)
+    note: str = ""
+
+
+def _latest_rule(db: Session, category: str) -> Optional[FeeRule]:
+    return db.scalar(select(FeeRule).where(FeeRule.category == category,
+                                           FeeRule.effective_date <= date.today())
+                     .order_by(FeeRule.effective_date.desc(), FeeRule.id.desc()))
+
+
+@app.get("/api/fees")
+def list_fees(_: User = Depends(current_user), db: Session = Depends(get_db)):
+    return [{c.name: getattr(r, c.name) for c in FeeRule.__table__.columns}
+            for r in db.scalars(select(FeeRule).order_by(FeeRule.category, FeeRule.effective_date.desc()))]
+
+
+@app.post("/api/fees")
+def add_fee(body: FeeRuleIn, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    rule = FeeRule(**body.model_dump())
+    db.add(rule)
+    db.commit()
+    return {"id": rule.id}
+
+
+# ---------- Pricing ----------
+class PricingIn(BaseModel):
+    category: str
+    cost: float = Field(ge=0)
+    shipping: float = Field(0, ge=0)            # phần shop chịu
+    freeship_xtra: bool = False
+    voucher_xtra: bool = False
+    voucher_rate: float = Field(0, ge=0, lt=1)  # voucher shop
+    target_margin: float = Field(0.1, ge=0, lt=1)
+    return_rate: float = Field(0, ge=0, lt=1)
+    return_cost: float = Field(0, ge=0)
+    price: Optional[float] = Field(None, gt=0)  # nếu có: mô phỏng giá này
+
+
+@app.post("/api/pricing/simulate")
+def simulate(body: PricingIn, _: User = Depends(current_user), db: Session = Depends(get_db)):
+    rule = _latest_rule(db, body.category)
+    if not rule:
+        raise HTTPException(404, f"Chưa có bảng phí cho ngành hàng '{body.category}'")
+    fees = pricing.FeeConfig(
+        commission_rate=rule.commission_rate,
+        payment_rate=rule.payment_rate,
+        service_rate=(rule.freeship_xtra_rate if body.freeship_xtra else 0)
+        + (rule.voucher_xtra_rate if body.voucher_xtra else 0),
+        fixed_fee=rule.fixed_fee,
+    )
+    try:
+        be = pricing.breakeven_price(body.cost, body.shipping, fees, body.voucher_rate)
+        tp = pricing.target_price(body.cost, body.shipping, fees, body.target_margin, body.voucher_rate)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    price = body.price or tp
+    result = pricing.simulate(price, body.cost, body.shipping, fees, body.voucher_rate,
+                              body.return_rate, body.return_cost, body.target_margin)
+    return {"breakeven_price": round(be), "target_price": round(tp),
+            "fee_effective_date": rule.effective_date.isoformat(), "simulation": result}

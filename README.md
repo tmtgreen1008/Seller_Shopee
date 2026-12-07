@@ -1,0 +1,36 @@
+# Seller_Shopee — Shopee Launchpad
+
+Hệ thống web hỗ trợ nhà bán hàng mới trên Shopee (đồ án tốt nghiệp).
+
+## Phân hệ
+1. Hồ sơ shop & cấu hình phí sàn (Shop & Fee Engine)
+2. Chuẩn hóa & tối ưu niêm yết (Guided Listing & SEO)
+3. Định giá an toàn & mô phỏng khuyến mãi (Safe Pricing Simulator)
+4. Gợi ý combo & phân tích dữ liệu (Smart Bundling, FP-Growth)
+
+## Công nghệ
+- Backend: Python, FastAPI, SQLAlchemy, SQLite (đổi PostgreSQL qua `DATABASE_URL`)
+- Frontend: React, Vite
+
+## Chạy backend
+```powershell
+cd backend
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
+API docs: http://127.0.0.1:8000/docs
+
+## Chạy frontend
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+## Kiểm thử
+```powershell
+cd backend
+pytest
+```

@@ -1,0 +1,40 @@
+from datetime import date, datetime
+from sqlalchemy import String, Float, Integer, Date, DateTime, ForeignKey, Boolean
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from .db import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(20), default="seller")  # seller | admin
+    experience_level: Mapped[str] = mapped_column(String(20), default="beginner")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    shops: Mapped[list["Shop"]] = relationship(back_populates="owner")
+
+
+class Shop(Base):
+    __tablename__ = "shops"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    name: Mapped[str] = mapped_column(String(255))
+    category: Mapped[str] = mapped_column(String(100))
+    freeship_xtra: Mapped[bool] = mapped_column(Boolean, default=False)
+    voucher_xtra: Mapped[bool] = mapped_column(Boolean, default=False)
+    owner: Mapped[User] = relationship(back_populates="shops")
+
+
+class FeeRule(Base):
+    """Bảng phí do Admin cấu hình; effective_date để lưu lịch sử thay đổi."""
+    __tablename__ = "fee_rules"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    category: Mapped[str] = mapped_column(String(100), index=True)
+    commission_rate: Mapped[float] = mapped_column(Float)
+    payment_rate: Mapped[float] = mapped_column(Float, default=0.05)
+    freeship_xtra_rate: Mapped[float] = mapped_column(Float, default=0.0)
+    voucher_xtra_rate: Mapped[float] = mapped_column(Float, default=0.0)
+    fixed_fee: Mapped[float] = mapped_column(Float, default=0.0)
+    effective_date: Mapped[date] = mapped_column(Date, default=date.today)
+    note: Mapped[str] = mapped_column(String(500), default="")

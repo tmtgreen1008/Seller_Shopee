@@ -1,14 +1,14 @@
 from datetime import date
 from typing import Optional
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, File, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import pricing
+from . import bundling, pricing
 from .db import Base, engine, get_db
 from .models import FeeRule, Shop, User
 from .security import (create_token, current_user, hash_password,
@@ -100,6 +100,32 @@ def add_fee(body: FeeRuleIn, _: User = Depends(require_admin), db: Session = Dep
     db.add(rule)
     db.commit()
     return {"id": rule.id}
+
+
+# ---------- Smart Bundling ----------
+@app.post("/api/bundling/analyze")
+async def analyze_orders(file: UploadFile = File(...), min_support: float = 0.02,
+                         min_confidence: float = 0.3, min_lift: float = 1.0,
+                         _: User = Depends(current_user)):
+    content = await file.read()
+    try:
+        df = bundling.read_orders(content, file.filename or "")
+        tx = bundling.build_transactions(df)
+    except Exception as e:
+        raise HTTPException(422, f"Không đọc được file đơn hàng: {e}")
+    return bundling.mine_rules(tx, min_support, min_confidence, min_lift)
+
+
+class ExportIn(BaseModel):
+    rules: list[dict]
+    discount_pct: float = Field(0.05, ge=0, lt=1)
+
+
+@app.post("/api/bundling/export")
+def export_combos(body: ExportIn, _: User = Depends(current_user)):
+    data = bundling.export_combos_xlsx(body.rules, body.discount_pct)
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="combo_goi_y.xlsx"'})
 
 
 # ---------- Pricing ----------

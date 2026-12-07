@@ -18,8 +18,10 @@ cd backend
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
+python seed.py            # tạo Admin + bảng phí mẫu (chạy lại an toàn)
 uvicorn app.main:app --reload
 ```
+Tài khoản Admin mặc định xem trong `backend/seed.py` (đổi bằng `ADMIN_EMAIL`/`ADMIN_PASSWORD`). Tỷ lệ phí trong seed chỉ là số liệu mẫu, cần đối chiếu chính sách Shopee.
 API docs: http://127.0.0.1:8000/docs
 
 ## Chạy frontend

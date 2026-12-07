@@ -11,7 +11,7 @@ const LABELS = { green: 'An toàn', yellow: 'Biên mỏng', red: 'Lỗ' }
 export default function App() {
   const [token, setToken] = useState(localStorage.getItem('token') || '')
   const [auth, setAuth] = useState({ email: '', password: '' })
-  const [form, setForm] = useState({ category: '', cost: 50000, shipping: 5000, target_margin: 0.1, voucher_rate: 0, return_rate: 0, return_cost: 0 })
+  const [form, setForm] = useState({ category: '', cost: 50000, shipping: 5000, target_margin: 0.1, voucher_rate: 0, return_rate: 0, return_cost: 0, freeship_xtra: false, voucher_xtra: false })
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
   const [tab, setTab] = useState('pricing')
@@ -90,6 +90,8 @@ export default function App() {
         <label>Phí ship shop chịu (đ)<input type="number" value={form.shipping} onChange={set('shipping', true)} /></label>
         <label>Biên lợi nhuận mục tiêu (0.1 = 10%)<input type="number" step="any" value={form.target_margin} onChange={set('target_margin', true)} /></label>
         <label>Voucher shop (0.05 = 5%)<input type="number" step="any" value={form.voucher_rate} onChange={set('voucher_rate', true)} /></label>
+        <label className="check"><input type="checkbox" checked={form.freeship_xtra} onChange={(e) => setForm({ ...form, freeship_xtra: e.target.checked })} /> Tham gia Freeship Xtra</label>
+        <label className="check"><input type="checkbox" checked={form.voucher_xtra} onChange={(e) => setForm({ ...form, voucher_xtra: e.target.checked })} /> Tham gia Voucher Xtra</label>
         <label>Tỷ lệ hoàn đơn<input type="number" step="any" value={form.return_rate} onChange={set('return_rate', true)} /></label>
         <label>Chi phí mỗi đơn hoàn (đ)<input type="number" value={form.return_cost} onChange={set('return_cost', true)} /></label>
         <button>Tính</button>
@@ -102,6 +104,18 @@ export default function App() {
           <p>Lợi nhuận/đơn: <b>{sim.profit_per_order.toLocaleString()}đ</b> (biên {(sim.margin * 100).toFixed(1)}%)</p>
           <p>Kỳ vọng sau hoàn đơn: <b>{sim.expected_profit.toLocaleString()}đ</b></p>
           <p style={{ color: COLORS[sim.status], fontWeight: 700 }}>● {LABELS[sim.status]}</p>
+          <details>
+            <summary>Chi tiết từng khoản (đ/đơn)</summary>
+            <ul>
+              <li>Phí cố định: {sim.breakdown.commission.toLocaleString()}</li>
+              <li>Phí thanh toán: {sim.breakdown.payment.toLocaleString()}</li>
+              <li>Phí dịch vụ Xtra: {sim.breakdown.service.toLocaleString()}</li>
+              <li>Phí hạ tầng: {sim.breakdown.fixed_fee.toLocaleString()}</li>
+              <li>Voucher shop: {sim.breakdown.voucher.toLocaleString()}</li>
+              <li>Giá vốn: {sim.breakdown.cost.toLocaleString()}</li>
+              <li>Ship shop chịu: {sim.breakdown.shipping.toLocaleString()}</li>
+            </ul>
+          </details>
           <small>Bảng phí áp dụng từ {result.fee_effective_date}</small>
         </section>
       )}

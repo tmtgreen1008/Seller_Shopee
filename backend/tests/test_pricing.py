@@ -35,3 +35,11 @@ def test_return_rate_lowers_expected_profit():
 def test_impossible_pricing_raises():
     with pytest.raises(ValueError):
         target_price(1000, 0, FEES, margin=0.9)
+
+
+def test_target_price_is_green_not_yellow():
+    """Giá đề xuất đạt đúng biên mục tiêu phải là Xanh dù có sai số số thực."""
+    fees = FeeConfig(0.08, 0.05, 0.09, 3000)
+    for margin in (0.05, 0.1, 0.15, 0.2):
+        p = target_price(50000, 5000, fees, margin)
+        assert simulate(p, 50000, 5000, fees, target_margin=margin)["status"] == "green"

@@ -47,7 +47,7 @@ def simulate(price: float, cost: float, shipping: float, fees: FeeConfig,
 
     if expected_margin < 0:
         status = "red"
-    elif expected_margin < target_margin:
+    elif expected_margin < target_margin - 1e-9:  # dung sai số thực
         status = "yellow"
     else:
         status = "green"

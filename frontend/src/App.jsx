@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import Bundling from './Bundling'
 import Listing from './Listing'
+import Admin from './Admin'
 import './App.css'
 
 const API = 'http://127.0.0.1:8000/api'
@@ -14,6 +15,7 @@ export default function App() {
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
   const [tab, setTab] = useState('pricing')
+  const [role, setRole] = useState(localStorage.getItem('role') || 'seller')
 
   async function login(register) {
     setError('')
@@ -25,6 +27,9 @@ export default function App() {
     const d = await r.json()
     if (!r.ok) return setError(d.detail)
     localStorage.setItem('token', d.access_token)
+    localStorage.setItem('role', d.role)
+    setRole(d.role)
+    setTab('pricing')
     setToken(d.access_token)
   }
 
@@ -62,9 +67,13 @@ export default function App() {
       <button className={tab === 'pricing' ? 'on' : ''} onClick={() => setTab('pricing')}>Định giá</button>
       <button className={tab === 'listing' ? 'on' : ''} onClick={() => setTab('listing')}>Niêm yết</button>
       <button className={tab === 'bundling' ? 'on' : ''} onClick={() => setTab('bundling')}>Combo</button>
-      <button onClick={() => { localStorage.removeItem('token'); setToken('') }}>Đăng xuất</button>
+      {role === 'admin' && <button className={tab === 'admin' ? 'on' : ''} onClick={() => setTab('admin')}>Quản trị</button>}
+      <button onClick={() => { localStorage.removeItem('token'); localStorage.removeItem('role'); setToken('') }}>Đăng xuất</button>
     </nav>
   )
+  if (tab === 'admin' && role === 'admin') {
+    return <main>{nav}<Admin token={token} /></main>
+  }
   if (tab === 'listing') {
     return <main>{nav}<Listing token={token} /></main>
   }

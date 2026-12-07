@@ -142,7 +142,18 @@ class BannedIn(BaseModel):
 
 @app.get("/api/compliance/keywords")
 def list_banned(_: User = Depends(current_user), db: Session = Depends(get_db)):
-    return _banned(db)
+    return [{"id": b.id, "keyword": b.keyword, "severity": b.severity, "reason": b.reason}
+            for b in db.scalars(select(BannedKeyword).order_by(BannedKeyword.keyword))]
+
+
+@app.delete("/api/compliance/keywords/{kid}")
+def delete_banned(kid: int, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    row = db.get(BannedKeyword, kid)
+    if not row:
+        raise HTTPException(404, "Không tìm thấy từ khóa")
+    db.delete(row)
+    db.commit()
+    return {"ok": True}
 
 
 @app.post("/api/compliance/keywords")
@@ -178,6 +189,16 @@ def export_combos(body: ExportIn, _: User = Depends(current_user)):
     data = bundling.export_combos_xlsx(body.rules, body.discount_pct)
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": 'attachment; filename="combo_goi_y.xlsx"'})
+
+
+@app.delete("/api/fees/{fid}")
+def delete_fee(fid: int, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    row = db.get(FeeRule, fid)
+    if not row:
+        raise HTTPException(404, "Không tìm thấy dòng phí")
+    db.delete(row)
+    db.commit()
+    return {"ok": True}
 
 
 # ---------- Pricing ----------

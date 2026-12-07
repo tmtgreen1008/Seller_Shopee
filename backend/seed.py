@@ -16,6 +16,7 @@ if hasattr(sys.stdout, "reconfigure"):  # console Windows không phải UTF-8 v�
 
 from sqlalchemy import select
 
+from app import config
 from app.db import Base, SessionLocal, engine
 import json
 
@@ -23,7 +24,12 @@ from app.models import BannedKeyword, FbsConfig, FeeRule, User
 from app.security import hash_password
 
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@launchpad.local")
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123456")  # chỉ dùng khi phát triển
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD") or config.DEV_ADMIN_PASSWORD  # mặc định chỉ dùng khi phát triển
+
+if config.IS_PRODUCTION:
+    _problems = [p for p in (config.secret_problem(), config.admin_password_problem(os.getenv("ADMIN_PASSWORD"))) if p]
+    if _problems:
+        sys.exit("Không tạo dữ liệu ở production: " + "; ".join(_problems) + ". Xem backend/.env.example.")
 
 NOTE = "Số liệu mẫu để demo - cần đối chiếu chính sách phí Shopee hiện hành"
 # (ngành hàng, phí cố định, phí thanh toán, Freeship Xtra, Voucher Xtra, phí hạ tầng/đơn)
@@ -63,6 +69,8 @@ def main() -> None:
             db.add(User(email=ADMIN_EMAIL, password_hash=hash_password(ADMIN_PASSWORD),
                         role="admin", experience_level="expert"))
             print(f"Đã tạo Admin: {ADMIN_EMAIL}")
+            if ADMIN_PASSWORD == config.DEV_ADMIN_PASSWORD:
+                print("Cảnh báo: Admin đang dùng mật khẩu mặc định, chỉ phù hợp khi phát triển.")
         added = 0
         for cat, com, pay, fs, vx, fixed in FEES:
             if db.scalar(select(FeeRule).where(FeeRule.category == cat)):

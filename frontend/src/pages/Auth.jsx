@@ -60,8 +60,8 @@ export default function Auth() {
           <Field label="Email">
             <input className="input" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
           </Field>
-          <Field label="Mật khẩu" hint={isLogin ? undefined : 'Tối thiểu 6 ký tự'}>
-            <input className="input" type="password" required minLength={isLogin ? undefined : 6}
+          <Field label="Mật khẩu" hint={isLogin ? undefined : 'Tối thiểu 8 ký tự'}>
+            <input className="input" type="password" required minLength={isLogin ? undefined : 8}
               autoComplete={isLogin ? 'current-password' : 'new-password'} value={password} onChange={(e) => setPassword(e.target.value)} />
           </Field>
           <button className="btn block" disabled={busy}>{busy ? 'Đang xử lý…' : isLogin ? 'Đăng nhập' : 'Tạo tài khoản'}</button>

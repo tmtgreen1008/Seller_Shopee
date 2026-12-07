@@ -138,3 +138,49 @@ def test_admin_users_stats_audit_and_constraints():
         assert a in actions
     st = c.get("/api/admin/stats", headers=admin).json()
     assert st["admins"] >= 2 and st["keywords"] >= 3
+
+
+def test_change_password_invalidates_old_token():
+    h = _login("pw@x.vn", "seller")
+    assert c.put("/api/me/password", json={"current_password": "sai", "new_password": "matkhau-moi-1"}, headers=h).status_code == 400
+    assert c.put("/api/me/password", json={"current_password": "secret123", "new_password": "ngan"}, headers=h).status_code == 422
+    r = c.put("/api/me/password", json={"current_password": "secret123", "new_password": "matkhau-moi-1"}, headers=h)
+    assert r.status_code == 200
+    assert c.get("/api/me", headers=h).status_code == 401  # token cũ hết hiệu lực
+    assert c.get("/api/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).status_code == 200
+    assert c.post("/api/auth/login", data={"username": "pw@x.vn", "password": "secret123"}).status_code == 401
+    assert c.post("/api/auth/login", data={"username": "pw@x.vn", "password": "matkhau-moi-1"}).status_code == 200
+
+
+def test_admin_password_needs_12_chars():
+    h = _login("pwadmin@x.vn", "admin")
+    assert c.put("/api/me/password", json={"current_password": "secret123", "new_password": "chin-ky-tu"}, headers=h).status_code == 400
+    assert c.put("/api/me/password", json={"current_password": "secret123", "new_password": "muoi-hai-ky-tu-tro-len"}, headers=h).status_code == 200
+
+
+def test_login_throttled_after_repeated_failures():
+    _login("brute@x.vn", "seller")
+    bad = {"username": "brute@x.vn", "password": "sai-mat-khau"}
+    assert [c.post("/api/auth/login", data=bad).status_code for _ in range(5)] == [401] * 5
+    assert c.post("/api/auth/login", data=bad).status_code == 429
+    # đúng mật khẩu cũng bị chặn trong thời gian tạm khóa
+    assert c.post("/api/auth/login", data={"username": "brute@x.vn", "password": "secret123"}).status_code == 429
+
+
+def test_register_rejects_weak_password_and_bad_email():
+    assert c.post("/api/auth/register", json={"email": "new@x.vn", "password": "1234567"}).status_code == 422
+    assert c.post("/api/auth/register", json={"email": "khong-phai-email", "password": "du-dai-12345"}).status_code == 422
+    assert c.post("/api/auth/register", json={"email": "new@x.vn", "password": "du-dai-12345"}).status_code == 200
+
+
+def test_production_refuses_unsafe_config():
+    import pytest
+    from app import config
+    config.check_production(is_production=False, secret=config.DEV_SECRET_KEY)  # phát triển: không chặn
+    good, origin = "k" * 40, ["https://launchpad.example.vn"]
+    config.check_production(is_production=True, secret=good, origins=origin)
+    for secret, origins in [(config.DEV_SECRET_KEY, origin), ("ngan", origin), (good, ["http://localhost:5173"]), (good, ["*"])]:
+        with pytest.raises(RuntimeError):
+            config.check_production(is_production=True, secret=secret, origins=origins)
+    assert config.admin_password_problem(None) and config.admin_password_problem(config.DEV_ADMIN_PASSWORD) and config.admin_password_problem("ngan")
+    assert config.admin_password_problem("mot-mat-khau-du-dai") is None

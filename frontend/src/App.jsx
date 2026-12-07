@@ -1,5 +1,5 @@
 import { Link, Navigate, NavLink, Outlet, Route, Routes } from 'react-router-dom'
-import { Calculator, FileText, Layers, LayoutDashboard, LogOut, Package, Settings2, Warehouse } from 'lucide-react'
+import { Calculator, FileText, Layers, LayoutDashboard, LogOut, Package, Settings2, UserRound, Warehouse } from 'lucide-react'
 import { useAuth } from './auth'
 import Auth from './pages/Auth'
 import Onboarding from './pages/Onboarding'
@@ -10,6 +10,7 @@ import Bundling from './pages/Bundling'
 import Admin from './pages/Admin'
 import Products from './pages/Products'
 import Fbs from './pages/Fbs'
+import Account from './pages/Account'
 
 function Shell() {
   const { me, logout } = useAuth()
@@ -33,6 +34,7 @@ function Shell() {
         </nav>
         <div className="side-foot">
           <div className="who">{me.shop?.name || me.email}</div>
+          <Link className="link-btn" to="/account"><UserRound size={15} />Tài khoản</Link>
           <button className="link-btn" onClick={logout}><LogOut size={15} />Đăng xuất</button>
         </div>
       </aside>
@@ -68,6 +70,7 @@ export default function App() {
         <Route path="bundling" element={<Bundling />} />
         <Route path="products" element={<Products />} />
         <Route path="fbs" element={<Fbs />} />
+        <Route path="account" element={<Account />} />
         <Route path="admin" element={<AdminOnly><Admin /></AdminOnly>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

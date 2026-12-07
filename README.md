@@ -25,6 +25,20 @@ uvicorn app.main:app --reload
 Tài khoản Admin mặc định xem trong `backend/seed.py` (đổi bằng `ADMIN_EMAIL`/`ADMIN_PASSWORD`). Tỷ lệ phí trong seed chỉ là số liệu mẫu, cần đối chiếu chính sách Shopee.
 API docs: http://127.0.0.1:8000/docs
 
+## Bảo mật và triển khai
+Khi phát triển, hệ thống chạy được ngay với khóa bí mật và mật khẩu Admin mặc định. Trước khi đưa lên máy chủ thật:
+
+1. Sao chép `backend/.env.example` thành `backend/.env` (file này không đưa lên Git) và đặt:
+   - `APP_ENV=production`
+   - `SECRET_KEY`: ít nhất 32 ký tự, tạo bằng `python -c "import secrets; print(secrets.token_urlsafe(48))"`
+   - `ADMIN_PASSWORD`: ít nhất 12 ký tự, đặt trước khi chạy `python seed.py`
+   - `CORS_ORIGINS`: địa chỉ thật của giao diện
+2. Khi build frontend, đặt `VITE_API_URL` trỏ về địa chỉ API thật.
+
+Ở `APP_ENV=production`, backend và `seed.py` từ chối chạy nếu còn khóa bí mật mặc định, mật khẩu Admin mặc định hoặc CORS trỏ về localhost; trang `/docs` cũng bị tắt.
+
+Các lớp bảo vệ khác: mật khẩu tối thiểu 8 ký tự (quản trị viên 12), đổi mật khẩu ở mục Tài khoản làm mọi phiên đăng nhập cũ hết hiệu lực, sai mật khẩu 5 lần trong 10 phút thì tạm khóa đăng nhập với email đó. Bộ đếm lần sai lưu trong bộ nhớ nên chỉ phù hợp khi chạy một tiến trình; cần HTTPS do máy chủ hoặc proxy phía trước đảm nhiệm.
+
 ## Chạy frontend
 ```powershell
 cd frontend

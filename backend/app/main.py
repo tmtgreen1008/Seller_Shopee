@@ -1,4 +1,5 @@
 import json
+import time
 from datetime import date
 from typing import Optional
 
@@ -9,16 +10,25 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import bundling, fbs, listing, pricing
-from .db import Base, engine, get_db
+from . import bundling, config, fbs, listing, pricing
+from .db import Base, SessionLocal, engine, get_db
 from .models import AuditLog, BannedKeyword, FbsConfig, FeeRule, Product, SavedItem, Shop, User
 from .security import (create_token, current_user, hash_password,
                        require_admin, verify_password)
 
+config.check_production()
 Base.metadata.create_all(engine)
 
-app = FastAPI(title="Shopee Launchpad API")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"],
+if config.IS_PRODUCTION:
+    with SessionLocal() as _db:
+        for _u in _db.scalars(select(User).where(User.role == "admin")):
+            if verify_password(config.DEV_ADMIN_PASSWORD, _u.password_hash):
+                raise RuntimeError(f"Cấu hình chưa an toàn để triển khai: quản trị viên {_u.email} còn dùng mật khẩu mặc định. "
+                                   "Hãy đổi mật khẩu ở môi trường phát triển hoặc tạo lại dữ liệu với ADMIN_PASSWORD mới.")
+
+# Ở production không công khai tài liệu API
+app = FastAPI(title="Shopee Launchpad API", **({"docs_url": None, "redoc_url": None, "openapi_url": None} if config.IS_PRODUCTION else {}))
+app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
                    allow_methods=["*"], allow_headers=["*"])
 
 
@@ -29,8 +39,24 @@ def audit(db: Session, actor: User, action: str, detail: str = "") -> None:
 
 # ---------- Auth ----------
 class RegisterIn(BaseModel):
-    email: str
-    password: str = Field(min_length=6)
+    email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    password: str = Field(min_length=config.MIN_PASSWORD_LEN, max_length=72)
+
+
+# Chống dò mật khẩu: quá 5 lần sai trong 10 phút thì tạm khóa đăng nhập với email đó.
+# Lưu trong bộ nhớ tiến trình, đủ cho một máy chủ đơn; chạy nhiều tiến trình thì cần kho dùng chung.
+LOGIN_MAX_FAILS, LOGIN_WINDOW = 5, 600
+_login_fails: dict[str, list[float]] = {}
+
+
+def _recent_fails(key: str) -> list[float]:
+    now = time.monotonic()
+    fails = [t for t in _login_fails.get(key, []) if now - t < LOGIN_WINDOW]
+    if fails:
+        _login_fails[key] = fails
+    else:
+        _login_fails.pop(key, None)
+    return fails
 
 
 @app.post("/api/auth/register")
@@ -46,12 +72,38 @@ def register(body: RegisterIn, db: Session = Depends(get_db)):
 
 @app.post("/api/auth/login")
 def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    key = form.username.strip().lower()
+    if len(_recent_fails(key)) >= LOGIN_MAX_FAILS:
+        raise HTTPException(429, "Đăng nhập sai quá nhiều lần. Hãy thử lại sau 10 phút.")
     user = db.scalar(select(User).where(User.email == form.username))
     if not user or not verify_password(form.password, user.password_hash):
+        _login_fails.setdefault(key, []).append(time.monotonic())
         raise HTTPException(401, "Sai email hoặc mật khẩu")
+    _login_fails.pop(key, None)
     if not user.is_active:
         raise HTTPException(403, "Tài khoản đã bị khóa. Hãy liên hệ quản trị viên.")
     return {"access_token": create_token(user), "token_type": "bearer", "role": user.role}
+
+
+class PasswordIn(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=config.MIN_PASSWORD_LEN, max_length=72)
+
+
+@app.put("/api/me/password")
+def change_password(body: PasswordIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(400, "Mật khẩu hiện tại không đúng")
+    if body.new_password == body.current_password:
+        raise HTTPException(400, "Mật khẩu mới phải khác mật khẩu hiện tại")
+    if user.role == "admin" and len(body.new_password) < config.MIN_ADMIN_PASSWORD_LEN:
+        raise HTTPException(400, f"Mật khẩu quản trị viên cần ít nhất {config.MIN_ADMIN_PASSWORD_LEN} ký tự")
+    user.password_hash = hash_password(body.new_password)
+    if user.role == "admin":
+        audit(db, user, "user.password", user.email)
+    db.commit()
+    # Token cũ hết hiệu lực ngay; trả token mới để phiên hiện tại tiếp tục
+    return {"access_token": create_token(user), "token_type": "bearer"}
 
 
 # ---------- Me ----------

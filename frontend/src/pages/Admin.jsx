@@ -293,7 +293,7 @@ function Users() {
 const ACTIONS = {
   'fee.add': 'Thêm dòng phí', 'fee.delete': 'Xóa dòng phí', 'fbs.add': 'Thêm biểu phí FBS', 'fbs.delete': 'Xóa biểu phí FBS',
   'keyword.add': 'Thêm từ khóa', 'keyword.update': 'Sửa từ khóa', 'keyword.delete': 'Xóa từ khóa', 'keyword.bulk': 'Nhập từ khóa hàng loạt',
-  'user.role': 'Đổi vai trò', 'user.lock': 'Khóa tài khoản', 'user.unlock': 'Mở khóa tài khoản',
+  'user.role': 'Đổi vai trò', 'user.lock': 'Khóa tài khoản', 'user.unlock': 'Mở khóa tài khoản', 'user.password': 'Đổi mật khẩu quản trị',
 }
 
 function Audit() {

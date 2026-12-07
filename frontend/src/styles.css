@@ -232,3 +232,4 @@ td .input, td .select { min-width: 120px; }
 .tabs button { white-space: nowrap; }
 .tabs { scrollbar-width: none; }
 th.act.flow, td.act.flow { position: static; }
+.side-foot .link-btn { display: flex; text-decoration: none; font-size: inherit; font-family: inherit; }

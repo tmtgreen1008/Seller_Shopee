@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import Bundling from './Bundling'
 import './App.css'
 
 const API = 'http://127.0.0.1:8000/api'
@@ -11,6 +12,7 @@ export default function App() {
   const [form, setForm] = useState({ category: '', cost: 50000, shipping: 5000, target_margin: 0.1, voucher_rate: 0, return_rate: 0, return_cost: 0 })
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
+  const [tab, setTab] = useState('pricing')
 
   async function login(register) {
     setError('')
@@ -54,8 +56,19 @@ export default function App() {
   }
 
   const sim = result?.simulation
+  const nav = (
+    <nav>
+      <button className={tab === 'pricing' ? 'on' : ''} onClick={() => setTab('pricing')}>Định giá</button>
+      <button className={tab === 'bundling' ? 'on' : ''} onClick={() => setTab('bundling')}>Combo</button>
+      <button onClick={() => { localStorage.removeItem('token'); setToken('') }}>Đăng xuất</button>
+    </nav>
+  )
+  if (tab === 'bundling') {
+    return <main>{nav}<Bundling token={token} /></main>
+  }
   return (
     <main>
+      {nav}
       <h1>Máy tính định giá an toàn</h1>
       <form onSubmit={simulate}>
         <label>Ngành hàng<input value={form.category} onChange={set('category')} required /></label>
@@ -66,7 +79,6 @@ export default function App() {
         <label>Tỷ lệ hoàn đơn<input type="number" step="0.01" value={form.return_rate} onChange={set('return_rate', true)} /></label>
         <label>Chi phí mỗi đơn hoàn (đ)<input type="number" value={form.return_cost} onChange={set('return_cost', true)} /></label>
         <button>Tính</button>
-        <button type="button" onClick={() => { localStorage.removeItem('token'); setToken('') }}>Đăng xuất</button>
       </form>
       {error && <p className="err">{error}</p>}
       {result && (

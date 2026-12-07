@@ -22,25 +22,28 @@ def _check_denominator(d: float) -> None:
         raise ValueError("Tổng phí + voucher + biên lợi nhuận >= 100%, không thể định giá")
 
 
-def breakeven_price(cost: float, shipping: float, fees: FeeConfig, voucher_rate: float = 0.0) -> float:
+def breakeven_price(cost: float, shipping: float, fees: FeeConfig, voucher_rate: float = 0.0,
+                    extra: float = 0.0) -> float:
+    """extra: chi phí cố định khác mỗi đơn (ví dụ phí FBS)."""
     d = 1 - fees.total_rate - voucher_rate
     _check_denominator(d)
-    return (cost + shipping + fees.fixed_fee) / d
+    return (cost + shipping + fees.fixed_fee + extra) / d
 
 
-def target_price(cost: float, shipping: float, fees: FeeConfig, margin: float, voucher_rate: float = 0.0) -> float:
+def target_price(cost: float, shipping: float, fees: FeeConfig, margin: float, voucher_rate: float = 0.0,
+                 extra: float = 0.0) -> float:
     """Giá bán để đạt biên lợi nhuận `margin` tính trên giá bán."""
     d = 1 - fees.total_rate - voucher_rate - margin
     _check_denominator(d)
-    return (cost + shipping + fees.fixed_fee) / d
+    return (cost + shipping + fees.fixed_fee + extra) / d
 
 
 def simulate(price: float, cost: float, shipping: float, fees: FeeConfig,
              voucher_rate: float = 0.0, return_rate: float = 0.0,
-             return_cost: float = 0.0, target_margin: float = 0.1) -> dict:
+             return_cost: float = 0.0, target_margin: float = 0.1, extra: float = 0.0) -> dict:
     fee_amount = price * fees.total_rate + fees.fixed_fee
     voucher_amount = price * voucher_rate
-    profit = price - fee_amount - voucher_amount - cost - shipping
+    profit = price - fee_amount - voucher_amount - cost - shipping - extra
     margin = profit / price if price > 0 else 0.0
     expected_profit = (1 - return_rate) * profit - return_rate * return_cost
     expected_margin = expected_profit / price if price > 0 else 0.0
@@ -62,6 +65,7 @@ def simulate(price: float, cost: float, shipping: float, fees: FeeConfig,
             "voucher": round(voucher_amount),
             "cost": round(cost),
             "shipping": round(shipping),
+            "fbs": round(extra),
         },
         "profit_per_order": round(profit),
         "margin": round(margin, 4),

@@ -19,6 +19,7 @@ export default function Onboarding() {
   const [shop, setShop] = useState({
     name: me.shop?.name || '', category: me.shop?.category || '',
     freeship_xtra: me.shop?.freeship_xtra || false, voucher_xtra: me.shop?.voucher_xtra || false,
+    uses_fbs: me.shop?.uses_fbs || false,
   })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -84,6 +85,10 @@ export default function Onboarding() {
             <label className="check">
               <input type="checkbox" checked={shop.voucher_xtra} onChange={(e) => setShop({ ...shop, voucher_xtra: e.target.checked })} />
               <span>Voucher Xtra<small className="muted">Shop đã tham gia chương trình voucher của sàn</small></span>
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={shop.uses_fbs} onChange={(e) => setShop({ ...shop, uses_fbs: e.target.checked })} />
+              <span>Gửi kho FBS<small className="muted">Shop gửi hàng vào kho Shopee, hoặc đang cân nhắc</small></span>
             </label>
           </div>
         </section>

@@ -1,5 +1,5 @@
 import { Link, Navigate, NavLink, Outlet, Route, Routes } from 'react-router-dom'
-import { Calculator, FileText, Layers, LayoutDashboard, LogOut, Settings2 } from 'lucide-react'
+import { Calculator, FileText, Layers, LayoutDashboard, LogOut, Package, Settings2, Warehouse } from 'lucide-react'
 import { useAuth } from './auth'
 import Auth from './pages/Auth'
 import Onboarding from './pages/Onboarding'
@@ -8,6 +8,8 @@ import Pricing from './pages/Pricing'
 import Listing from './pages/Listing'
 import Bundling from './pages/Bundling'
 import Admin from './pages/Admin'
+import Products from './pages/Products'
+import Fbs from './pages/Fbs'
 
 function Shell() {
   const { me, logout } = useAuth()
@@ -24,6 +26,9 @@ function Shell() {
           {link('/listing', FileText, 'Niêm yết sản phẩm')}
           {link('/pricing', Calculator, 'Định giá an toàn')}
           {link('/bundling', Layers, 'Combo từ đơn hàng')}
+          <div className="nav-group">Hàng hóa và kho</div>
+          {link('/products', Package, 'Sản phẩm')}
+          {link('/fbs', Warehouse, 'Gửi kho FBS')}
           {me.role === 'admin' && <><div className="nav-group">Hệ thống</div>{link('/admin', Settings2, 'Quản trị')}</>}
         </nav>
         <div className="side-foot">
@@ -61,6 +66,8 @@ export default function App() {
         <Route path="listing" element={<Listing />} />
         <Route path="pricing" element={<Pricing />} />
         <Route path="bundling" element={<Bundling />} />
+        <Route path="products" element={<Products />} />
+        <Route path="fbs" element={<Fbs />} />
         <Route path="admin" element={<AdminOnly><Admin /></AdminOnly>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

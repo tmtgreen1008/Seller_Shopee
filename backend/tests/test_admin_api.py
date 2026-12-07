@@ -57,3 +57,39 @@ def test_onboarding_and_history_flow():
     assert c.delete(f"/api/history/{sid}", headers=other).status_code == 404  # không xóa được của người khác
     assert c.delete(f"/api/history/{sid}", headers=h).status_code == 200
     assert c.post("/api/history", json={"kind": "x", "title": "t", "payload": {}}, headers=h).status_code == 422
+
+
+def test_fbs_endpoints_and_product_isolation():
+    import io
+    admin, seller, other = _login("fa@x.vn", "admin"), _login("fs@x.vn", "seller"), _login("fo@x.vn", "seller")
+    c.post("/api/fees", json={"category": "FBSCat", "commission_rate": 0.08, "fixed_fee": 3000}, headers=admin)
+    cfg = {"tiers": [{"max_weight_g": 500, "fee": 8000}], "storage_per_m3_day": 5000, "inbound_per_unit": 500}
+    assert c.post("/api/fbs/configs", json=cfg, headers=seller).status_code == 403
+    assert c.post("/api/fbs/configs", json=cfg, headers=admin).status_code == 200
+    assert c.get("/api/fbs/config", headers=seller).json()["tiers"][0]["fee"] == 8000
+
+    base = {"category": "FBSCat", "cost": 50000, "shipping": 0, "target_margin": 0.1}
+    self_ = c.post("/api/pricing/simulate", json=base, headers=seller).json()
+    f = c.post("/api/pricing/simulate", json={**base, "fulfillment": "fbs", "weight_g": 300,
+                                              "length_cm": 20, "width_cm": 10, "height_cm": 5}, headers=seller).json()
+    assert f["fbs"]["fulfillment"] == 8000 and f["simulation"]["breakdown"]["fbs"] == round(f["fbs"]["total"])
+    assert f["breakeven_price"] > self_["breakeven_price"]
+
+    cmp = c.post("/api/fbs/compare", json={"category": "FBSCat", "price": 100000, "cost": 50000, "weight_g": 300,
+                                           "length_cm": 20, "width_cm": 10, "height_cm": 5, "daily_sales": 10,
+                                           "self_pack_cost": 12000}, headers=seller)
+    assert cmp.status_code == 200 and cmp.json()["better"] in ("fbs", "self", "equal")
+
+    p = c.post("/api/products", json={"sku": "A", "name": "Áo", "length_cm": 20, "width_cm": 10, "height_cm": 5,
+                                      "stock_fbs": 100}, headers=seller).json()
+    assert c.post("/api/products", json={"sku": "A", "name": "Trùng"}, headers=seller).status_code == 409
+    assert c.put(f"/api/products/{p['id']}", json={"sku": "A", "name": "Áo"}, headers=other).status_code == 404
+    assert c.get("/api/products", headers=other).json() == []
+
+    csv = "Ngày đặt hàng,Tên sản phẩm,Số lượng\n" + "\n".join(f"2026-11-{d:02d},A,2" for d in range(1, 11))
+    r = c.post("/api/fbs/plan?lead_time_days=4&cover_days=30", files={"file": ("o.csv", csv.encode(), "text/csv")}, headers=seller)
+    row = r.json()["rows"][0]
+    assert r.status_code == 200 and row["sku"] == "A" and row["on_hand"] == 100 and row["in_catalog"] is True
+    assert row["storage_cost_month"] is not None
+    bad = c.post("/api/fbs/plan", files={"file": ("o.csv", b"Ten san pham\nA", "text/csv")}, headers=seller)
+    assert bad.status_code == 422

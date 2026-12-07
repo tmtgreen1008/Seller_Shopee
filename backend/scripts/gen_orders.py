@@ -7,6 +7,7 @@ KHÔNG phải dữ liệu thật; khi viết báo cáo cần nêu rõ.
 import csv
 import random
 import sys
+from datetime import date, timedelta
 
 n_orders = int(sys.argv[1]) if len(sys.argv) > 1 else 5000
 n_items = int(sys.argv[2]) if len(sys.argv) > 2 else 60
@@ -19,11 +20,13 @@ groups = [random.sample(items[:20], random.randint(2, 4)) for _ in range(8)]  # 
 
 with open(out, "w", newline="", encoding="utf-8-sig") as f:
     w = csv.writer(f)
-    w.writerow(["Mã đơn hàng", "Tên sản phẩm"])
+    w.writerow(["Mã đơn hàng", "Ngày đặt hàng", "Tên sản phẩm", "Số lượng"])
+    start = date.today() - timedelta(days=89)  # đơn rải đều trong 90 ngày gần nhất
     for i in range(n_orders):
+        day = (start + timedelta(days=random.randrange(90))).isoformat()
         basket = set(random.choices(items, weights, k=random.choice([1, 1, 2, 3, 4])))
         if random.random() < 0.35:
             basket |= set(random.choice(groups))
         for it in basket:
-            w.writerow([f"DH{i:06d}", it])
+            w.writerow([f"DH{i:06d}", day, it, random.choice([1, 1, 1, 2])])
 print(f"Đã ghi {out}")

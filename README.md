@@ -7,6 +7,7 @@ Hệ thống web hỗ trợ nhà bán hàng mới trên Shopee (đồ án tốt 
 2. Chuẩn hóa & tối ưu niêm yết (Guided Listing & SEO)
 3. Định giá an toàn & mô phỏng khuyến mãi (Safe Pricing Simulator)
 4. Gợi ý combo & phân tích dữ liệu (Smart Bundling, FP-Growth)
+5. Hỗ trợ nhà bán FBS: danh mục sản phẩm, so sánh FBS với tự giao, định giá có phí FBS, kế hoạch gửi hàng vào kho
 
 ## Công nghệ
 - Backend: Python, FastAPI, SQLAlchemy, SQLite (đổi PostgreSQL qua `DATABASE_URL`)
@@ -48,4 +49,7 @@ Sau đó upload file ở tab **Combo** và bấm "Chạy so sánh". Dữ liệu 
 1. Đăng ký, khảo sát mức độ am hiểu và thiết lập shop (ngành hàng, Freeship/Voucher Xtra).
 2. Tổng quan: theo dõi hành trình 4 bước và các mục đã lưu.
 3. Niêm yết sản phẩm, Định giá an toàn, Combo từ đơn hàng; kết quả có thể lưu lại và mở lại.
-4. Tài khoản Admin (tạo bởi `seed.py`) có thêm mục Quản trị để cấu hình bảng phí và từ khóa vi phạm.
+4. Sản phẩm và Gửi kho FBS: khai báo SKU, khối lượng, kích thước, tồn kho FBS; so sánh FBS với tự giao; lập kế hoạch gửi kho từ file đơn hàng có cột ngày đặt hàng.
+5. Tài khoản Admin (tạo bởi `seed.py`) có thêm mục Quản trị để cấu hình bảng phí sàn, biểu phí FBS và từ khóa vi phạm.
+
+Biểu phí FBS trong `seed.py` là số liệu mẫu, cần đối chiếu biểu phí FBS hiện hành.

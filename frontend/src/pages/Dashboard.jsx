@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Calculator, Check, FileText, Layers, Store } from 'lucide-react'
+import { Calculator, Check, FileText, Layers, Store, Warehouse } from 'lucide-react'
 import { api, vnd } from '../api'
 import { useAuth } from '../auth'
 import { Empty, PageHead, STATUS } from '../ui'
@@ -22,12 +22,13 @@ export default function Dashboard() {
     { done: nList > 0, icon: FileText, title: 'Viết niêm yết đầu tiên', text: 'Tên chuẩn SEO, mô tả có cấu trúc và kiểm tra từ khóa dễ bị sàn gỡ.', to: '/listing', cta: nList ? 'Viết thêm' : 'Bắt đầu' },
     { done: nPrice > 0, icon: Calculator, title: 'Định giá trước khi đăng', text: 'Biết giá hòa vốn và giá bán để có lời sau khi trừ phí sàn.', to: '/pricing', cta: nPrice ? 'Tính thêm' : 'Bắt đầu' },
     { done: false, icon: Layers, title: 'Tìm combo từ đơn hàng', text: 'Khi đã có đơn, tìm sản phẩm hay được mua cùng nhau để ghép combo.', to: '/bundling', cta: 'Mở' },
+    ...(me.shop?.uses_fbs ? [{ done: false, icon: Warehouse, title: 'Lập kế hoạch gửi kho FBS', text: 'So sánh FBS với tự giao và tính lượng hàng nên gửi cho từng SKU.', to: '/fbs', cta: 'Mở' }] : []),
   ]
 
   return (
     <>
       <PageHead title={`Chào ${me.shop?.name || 'bạn'}`}>
-        Bốn việc nên làm theo thứ tự trước và sau khi shop có đơn đầu tiên.
+        Những việc nên làm theo thứ tự trước và sau khi shop có đơn đầu tiên.
       </PageHead>
 
       <div className="grid-2" style={{ gridTemplateColumns: 'minmax(0, 6fr) minmax(0, 5fr)' }}>

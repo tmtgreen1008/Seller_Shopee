@@ -13,7 +13,9 @@ from datetime import date
 from sqlalchemy import select
 
 from app.db import Base, SessionLocal, engine
-from app.models import BannedKeyword, FeeRule, User
+import json
+
+from app.models import BannedKeyword, FbsConfig, FeeRule, User
 from app.security import hash_password
 
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@launchpad.local")
@@ -68,8 +70,16 @@ def main() -> None:
         for kw, sev, reason in BANNED:
             if not db.scalar(select(BannedKeyword).where(BannedKeyword.keyword == kw)):
                 db.add(BannedKeyword(keyword=kw, severity=sev, reason=reason))
+        if not db.scalar(select(FbsConfig)):
+            # BIỂU PHÍ FBS MẪU - không phải số chính thức, cần đối chiếu chính sách FBS hiện hành
+            db.add(FbsConfig(
+                tiers=json.dumps([{"max_weight_g": 200, "fee": 6000}, {"max_weight_g": 500, "fee": 8000},
+                                  {"max_weight_g": 1000, "fee": 10000}, {"max_weight_g": 2000, "fee": 14000}]),
+                extra_per_500g=2000, storage_per_m3_day=5000, long_term_after_days=90,
+                long_term_per_m3_day=15000, inbound_per_unit=500, effective_date=date.today(),
+                note="Số liệu mẫu để demo - cần đối chiếu biểu phí FBS hiện hành"))
         db.commit()
-        print(f"Đã thêm {added} dòng phí mẫu và từ khóa cấm mẫu.")
+        print(f"Đã thêm {added} dòng phí mẫu, từ khóa cấm mẫu và biểu phí FBS mẫu.")
 
 
 if __name__ == "__main__":

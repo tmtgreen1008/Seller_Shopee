@@ -9,9 +9,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import bundling, listing, pricing
+from . import bundling, fbs, listing, pricing
 from .db import Base, engine, get_db
-from .models import BannedKeyword, FeeRule, SavedItem, Shop, User
+from .models import BannedKeyword, FbsConfig, FeeRule, Product, SavedItem, Shop, User
 from .security import (create_token, current_user, hash_password,
                        require_admin, verify_password)
 
@@ -53,6 +53,7 @@ class ShopIn(BaseModel):
     category: str
     freeship_xtra: bool = False
     voucher_xtra: bool = False
+    uses_fbs: bool = False
 
 
 def _me(user: User, db: Session) -> dict:
@@ -62,7 +63,8 @@ def _me(user: User, db: Session) -> dict:
             "onboarded": user.role == "admin" or (user.experience_level != "unset" and shop is not None),
             "shop": None if not shop else {
                 "id": shop.id, "name": shop.name, "category": shop.category,
-                "freeship_xtra": shop.freeship_xtra, "voucher_xtra": shop.voucher_xtra}}
+                "freeship_xtra": shop.freeship_xtra, "voucher_xtra": shop.voucher_xtra,
+                "uses_fbs": shop.uses_fbs}}
 
 
 @app.get("/api/me")
@@ -142,8 +144,8 @@ def create_shop(body: ShopIn, user: User = Depends(current_user), db: Session = 
 @app.get("/api/shops")
 def list_shops(user: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.scalars(select(Shop).where(Shop.owner_id == user.id)).all()
-    return [{"id": s.id, "name": s.name, "category": s.category,
-             "freeship_xtra": s.freeship_xtra, "voucher_xtra": s.voucher_xtra} for s in rows]
+    return [{"id": s.id, "name": s.name, "category": s.category, "freeship_xtra": s.freeship_xtra,
+             "voucher_xtra": s.voucher_xtra, "uses_fbs": s.uses_fbs} for s in rows]
 
 
 # ---------- Fee rules (Admin) ----------
@@ -304,6 +306,12 @@ class PricingIn(BaseModel):
     return_rate: float = Field(0, ge=0, lt=1)
     return_cost: float = Field(0, ge=0)
     price: Optional[float] = Field(None, gt=0)  # nếu có: mô phỏng giá này
+    fulfillment: str = Field("self", pattern="^(self|fbs)$")
+    weight_g: float = Field(0, ge=0)
+    length_cm: float = Field(0, ge=0)
+    width_cm: float = Field(0, ge=0)
+    height_cm: float = Field(0, ge=0)
+    cover_days: float = Field(30, ge=1, le=365)  # số ngày bán mà lượng hàng gửi kho đủ dùng
 
 
 @app.post("/api/pricing/simulate")
@@ -318,13 +326,214 @@ def simulate(body: PricingIn, _: User = Depends(current_user), db: Session = Dep
         + (rule.voucher_xtra_rate if body.voucher_xtra else 0),
         fixed_fee=rule.fixed_fee,
     )
+    extra, fbs_detail = 0.0, None
+    if body.fulfillment == "fbs":
+        cfg = _latest_fbs(db)
+        if not cfg:
+            raise HTTPException(404, "Chưa có biểu phí FBS, hãy nhờ Admin cấu hình")
+        vol = fbs.volume_m3(body.length_cm, body.width_cm, body.height_cm)
+        fbs_detail = fbs.fbs_cost_per_unit(body.weight_g, vol, body.cover_days, _fbs_fees(cfg))
+        extra = fbs_detail["total"]
     try:
-        be = pricing.breakeven_price(body.cost, body.shipping, fees, body.voucher_rate)
-        tp = pricing.target_price(body.cost, body.shipping, fees, body.target_margin, body.voucher_rate)
+        be = pricing.breakeven_price(body.cost, body.shipping, fees, body.voucher_rate, extra)
+        tp = pricing.target_price(body.cost, body.shipping, fees, body.target_margin, body.voucher_rate, extra)
     except ValueError as e:
         raise HTTPException(422, str(e))
     price = body.price or tp
     result = pricing.simulate(price, body.cost, body.shipping, fees, body.voucher_rate,
-                              body.return_rate, body.return_cost, body.target_margin)
+                              body.return_rate, body.return_cost, body.target_margin, extra)
     return {"breakeven_price": round(be), "target_price": round(tp),
-            "fee_effective_date": rule.effective_date.isoformat(), "simulation": result}
+            "fee_effective_date": rule.effective_date.isoformat(), "simulation": result,
+            "fbs": fbs_detail}
+
+
+# ---------- FBS ----------
+class Tier(BaseModel):
+    max_weight_g: float = Field(gt=0)
+    fee: float = Field(ge=0)
+
+
+class FbsConfigIn(BaseModel):
+    tiers: list[Tier] = Field(min_length=1)
+    extra_per_500g: float = Field(0, ge=0)
+    storage_per_m3_day: float = Field(0, ge=0)
+    long_term_after_days: int = Field(90, ge=1, le=730)
+    long_term_per_m3_day: float = Field(0, ge=0)
+    inbound_per_unit: float = Field(0, ge=0)
+    effective_date: date = Field(default_factory=date.today)
+    note: str = ""
+
+
+def _fbs_out(c: FbsConfig) -> dict:
+    return {"id": c.id, "tiers": json.loads(c.tiers), "extra_per_500g": c.extra_per_500g,
+            "storage_per_m3_day": c.storage_per_m3_day, "long_term_after_days": c.long_term_after_days,
+            "long_term_per_m3_day": c.long_term_per_m3_day, "inbound_per_unit": c.inbound_per_unit,
+            "effective_date": c.effective_date.isoformat(), "note": c.note}
+
+
+def _latest_fbs(db: Session) -> Optional[FbsConfig]:
+    return db.scalar(select(FbsConfig).where(FbsConfig.effective_date <= date.today())
+                     .order_by(FbsConfig.effective_date.desc(), FbsConfig.id.desc()))
+
+
+def _fbs_fees(c: FbsConfig) -> fbs.FbsFees:
+    return fbs.FbsFees(tiers=json.loads(c.tiers), extra_per_500g=c.extra_per_500g,
+                       storage_per_m3_day=c.storage_per_m3_day, long_term_after_days=c.long_term_after_days,
+                       long_term_per_m3_day=c.long_term_per_m3_day, inbound_per_unit=c.inbound_per_unit)
+
+
+@app.get("/api/fbs/config")
+def fbs_config(_: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = _latest_fbs(db)
+    if not c:
+        raise HTTPException(404, "Chưa có biểu phí FBS, hãy nhờ Admin cấu hình")
+    return _fbs_out(c)
+
+
+@app.get("/api/fbs/configs")
+def fbs_configs(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    return [_fbs_out(c) for c in db.scalars(select(FbsConfig).order_by(FbsConfig.effective_date.desc(), FbsConfig.id.desc()))]
+
+
+@app.post("/api/fbs/configs")
+def add_fbs_config(body: FbsConfigIn, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    data = body.model_dump()
+    data["tiers"] = json.dumps(sorted(data["tiers"], key=lambda t: t["max_weight_g"]))
+    c = FbsConfig(**data)
+    db.add(c)
+    db.commit()
+    return {"id": c.id}
+
+
+@app.delete("/api/fbs/configs/{cid}")
+def delete_fbs_config(cid: int, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    c = db.get(FbsConfig, cid)
+    if not c:
+        raise HTTPException(404, "Không tìm thấy biểu phí")
+    db.delete(c)
+    db.commit()
+    return {"ok": True}
+
+
+class CompareIn(BaseModel):
+    category: str
+    price: float = Field(gt=0)
+    cost: float = Field(ge=0)
+    weight_g: float = Field(ge=0)
+    length_cm: float = Field(ge=0)
+    width_cm: float = Field(ge=0)
+    height_cm: float = Field(ge=0)
+    daily_sales: float = Field(gt=0)
+    cover_days: float = Field(30, ge=1, le=365)
+    freeship_xtra: bool = False
+    voucher_xtra: bool = False
+    self_ship_cost: float = Field(0, ge=0)
+    self_pack_cost: float = Field(0, ge=0)
+    fbs_ship_cost: float = Field(0, ge=0)
+    fbs_uplift: float = Field(0, ge=0, le=5)
+
+
+@app.post("/api/fbs/compare")
+def fbs_compare(body: CompareIn, _: User = Depends(current_user), db: Session = Depends(get_db)):
+    rule = _latest_rule(db, body.category)
+    if not rule:
+        raise HTTPException(404, f"Chưa có bảng phí cho ngành hàng '{body.category}'")
+    cfg = _latest_fbs(db)
+    if not cfg:
+        raise HTTPException(404, "Chưa có biểu phí FBS, hãy nhờ Admin cấu hình")
+    rate = rule.commission_rate + rule.payment_rate \
+        + (rule.freeship_xtra_rate if body.freeship_xtra else 0) + (rule.voucher_xtra_rate if body.voucher_xtra else 0)
+    vol = fbs.volume_m3(body.length_cm, body.width_cm, body.height_cm)
+    res = fbs.compare(body.price, rate, rule.fixed_fee, body.cost, body.weight_g, vol, body.daily_sales,
+                      body.cover_days, body.self_ship_cost, body.self_pack_cost, body.fbs_ship_cost,
+                      body.fbs_uplift, _fbs_fees(cfg))
+    res["fbs_fee_effective_date"] = cfg.effective_date.isoformat()
+    return res
+
+
+@app.post("/api/fbs/plan")
+async def fbs_plan(file: UploadFile = File(...), lead_time_days: float = 7, cover_days: float = 30,
+                   service_level: float = 0.95, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not (0 <= lead_time_days <= 120 and 1 <= cover_days <= 365 and service_level in fbs.Z_SCORE):
+        raise HTTPException(422, "Tham số không hợp lệ: thời gian nhập kho 0-120 ngày, số ngày đủ bán 1-365, mức phục vụ 0.9/0.95/0.98/0.99")
+    try:
+        df = bundling.read_orders(await file.read(), file.filename or "")
+        item_col = bundling._find_col(df, bundling.ITEM_COLS)
+        if not item_col:
+            raise ValueError("Không tìm thấy cột tên sản phẩm hoặc SKU")
+        table, n_days = fbs.daily_sales(df, item_col)
+    except Exception as e:
+        raise HTTPException(422, f"Không đọc được file đơn hàng: {e}")
+    prods = {p.sku: {"length_cm": p.length_cm, "width_cm": p.width_cm, "height_cm": p.height_cm, "stock": p.stock_fbs}
+             for p in db.scalars(select(Product).where(Product.user_id == user.id))}
+    cfg = _latest_fbs(db)
+    rows = fbs.plan_inventory(table, lead_time_days, cover_days, service_level,
+                              stock={k: v["stock"] for k, v in prods.items()}, products=prods,
+                              fees=_fbs_fees(cfg) if cfg else None)
+    for r in rows:
+        r["in_catalog"] = r["sku"] in prods
+    return {"n_days": n_days, "start": table.index.min().date().isoformat(), "end": table.index.max().date().isoformat(),
+            "long_term_after_days": cfg.long_term_after_days if cfg else None, "rows": rows}
+
+
+# ---------- Products ----------
+class ProductIn(BaseModel):
+    sku: str = Field(min_length=1, max_length=255)
+    name: str = Field(min_length=1, max_length=255)
+    cost: float = Field(0, ge=0)
+    price: float = Field(0, ge=0)
+    weight_g: float = Field(0, ge=0)
+    length_cm: float = Field(0, ge=0)
+    width_cm: float = Field(0, ge=0)
+    height_cm: float = Field(0, ge=0)
+    stock_fbs: float = Field(0, ge=0)
+
+
+def _prod_out(p: Product) -> dict:
+    return {c.name: getattr(p, c.name) for c in Product.__table__.columns if c.name != "user_id"}
+
+
+@app.get("/api/products")
+def list_products(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return [_prod_out(p) for p in db.scalars(select(Product).where(Product.user_id == user.id).order_by(Product.sku))]
+
+
+def _own_product(db: Session, user: User, pid: int) -> Product:
+    p = db.get(Product, pid)
+    if not p or p.user_id != user.id:
+        raise HTTPException(404, "Không tìm thấy sản phẩm")
+    return p
+
+
+def _check_sku(db: Session, user: User, sku: str, exclude: Optional[int] = None):
+    q = select(Product).where(Product.user_id == user.id, Product.sku == sku)
+    if exclude:
+        q = q.where(Product.id != exclude)
+    if db.scalar(q):
+        raise HTTPException(409, f"SKU '{sku}' đã có trong danh mục")
+
+
+@app.post("/api/products")
+def create_product(body: ProductIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _check_sku(db, user, body.sku.strip())
+    p = Product(user_id=user.id, **{**body.model_dump(), "sku": body.sku.strip()})
+    db.add(p)
+    db.commit()
+    return _prod_out(p)
+
+
+@app.put("/api/products/{pid}")
+def update_product(pid: int, body: ProductIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    p = _own_product(db, user, pid)
+    _check_sku(db, user, body.sku.strip(), exclude=pid)
+    for k, v in body.model_dump().items():
+        setattr(p, k, v.strip() if k == "sku" else v)
+    db.commit()
+    return _prod_out(p)
+
+
+@app.delete("/api/products/{pid}")
+def delete_product(pid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    db.delete(_own_product(db, user, pid))
+    db.commit()
+    return {"ok": True}

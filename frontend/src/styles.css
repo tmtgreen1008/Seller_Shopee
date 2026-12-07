@@ -150,6 +150,7 @@ td.r, th.r { text-align: right; }
 .flow-seg.svc { background: #e0a43a; }
 .flow-seg.fixed { background: #edc77a; }
 .flow-seg.voucher { background: #d96b6b; }
+.flow-seg.fbsfee { background: #7a5af5; }
 .flow-seg.profit { background: var(--ok); }
 .flow-seg.loss { background: var(--bad); }
 .legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 6px 26px; margin-top: 14px; font-size: .88rem; }
@@ -222,4 +223,4 @@ td.r, th.r { text-align: right; }
   .sample { display: none; }
   .choice { grid-template-columns: 1fr; }
 }
-td { white-space: nowrap; } td.wrap { white-space: normal; }
+td { white-space: nowrap; } td.wrap { white-space: normal; min-width: 180px; }

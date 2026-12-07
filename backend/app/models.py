@@ -23,6 +23,7 @@ class Shop(Base):
     category: Mapped[str] = mapped_column(String(100))
     freeship_xtra: Mapped[bool] = mapped_column(Boolean, default=False)
     voucher_xtra: Mapped[bool] = mapped_column(Boolean, default=False)
+    uses_fbs: Mapped[bool] = mapped_column(Boolean, default=False)
     owner: Mapped[User] = relationship(back_populates="shops")
 
 
@@ -58,3 +59,33 @@ class SavedItem(Base):
     title: Mapped[str] = mapped_column(String(255))
     payload: Mapped[str] = mapped_column(Text)  # JSON
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class FbsConfig(Base):
+    """Biểu phí FBS theo phiên bản (ngày hiệu lực); tiers là JSON [{max_weight_g, fee}]."""
+    __tablename__ = "fbs_configs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tiers: Mapped[str] = mapped_column(Text)
+    extra_per_500g: Mapped[float] = mapped_column(Float, default=0.0)
+    storage_per_m3_day: Mapped[float] = mapped_column(Float, default=0.0)
+    long_term_after_days: Mapped[int] = mapped_column(Integer, default=90)
+    long_term_per_m3_day: Mapped[float] = mapped_column(Float, default=0.0)
+    inbound_per_unit: Mapped[float] = mapped_column(Float, default=0.0)
+    effective_date: Mapped[date] = mapped_column(Date, default=date.today)
+    note: Mapped[str] = mapped_column(String(500), default="")
+
+
+class Product(Base):
+    """Danh mục sản phẩm của người bán: SKU khớp với tên/SKU trong file đơn hàng."""
+    __tablename__ = "products"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    sku: Mapped[str] = mapped_column(String(255))
+    name: Mapped[str] = mapped_column(String(255))
+    cost: Mapped[float] = mapped_column(Float, default=0.0)
+    price: Mapped[float] = mapped_column(Float, default=0.0)
+    weight_g: Mapped[float] = mapped_column(Float, default=0.0)
+    length_cm: Mapped[float] = mapped_column(Float, default=0.0)
+    width_cm: Mapped[float] = mapped_column(Float, default=0.0)
+    height_cm: Mapped[float] = mapped_column(Float, default=0.0)
+    stock_fbs: Mapped[float] = mapped_column(Float, default=0.0)  # tồn hiện có trong kho FBS

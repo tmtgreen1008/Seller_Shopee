@@ -12,6 +12,7 @@ const SEGMENTS = [
   ['svc', 'Phí Xtra', (b) => b.service],
   ['fixed', 'Phí hạ tầng / đơn', (b) => b.fixed_fee],
   ['voucher', 'Voucher shop', (b) => b.voucher],
+  ['fbsfee', 'Phí FBS (xử lý, lưu kho, nhập kho)', (b) => b.fbs || 0],
 ]
 
 function FlowBar({ sim }) {
@@ -41,6 +42,7 @@ function FlowBar({ sim }) {
 const INIT = {
   category: '', cost: 50000, shipping: 5000, margin: 10, voucher: 0,
   freeship_xtra: false, voucher_xtra: false, return_rate: 0, return_cost: 0, price: '',
+  fulfillment: 'self', weight_g: 300, length_cm: 20, width_cm: 15, height_cm: 5, cover_days: 30,
 }
 
 export default function Pricing() {
@@ -49,8 +51,10 @@ export default function Pricing() {
   const [f, setF] = useState({
     ...INIT, category: me.shop?.category || '',
     freeship_xtra: me.shop?.freeship_xtra || false, voucher_xtra: me.shop?.voucher_xtra || false,
+    fulfillment: me.shop?.uses_fbs ? 'fbs' : 'self',
   })
   const [cats, setCats] = useState([])
+  const [products, setProducts] = useState([])
   const [res, setRes] = useState(null)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState([])
@@ -58,7 +62,16 @@ export default function Pricing() {
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }))
 
   const loadSaved = useCallback(() => api('/history?kind=pricing').then(setSaved).catch(() => {}), [])
-  useEffect(() => { api('/categories').then(setCats).catch(() => {}); loadSaved() }, [loadSaved])
+  useEffect(() => {
+    api('/categories').then(setCats).catch(() => {})
+    api('/products').then(setProducts).catch(() => {})
+    loadSaved()
+  }, [loadSaved])
+
+  function pick(id) {
+    const p = products.find((x) => String(x.id) === id)
+    if (p) setF((x) => ({ ...x, cost: p.cost, weight_g: p.weight_g, length_cm: p.length_cm, width_cm: p.width_cm, height_cm: p.height_cm, price: p.price || x.price }))
+  }
 
   const body = useMemo(() => ({
     category: f.category, cost: +f.cost || 0, shipping: +f.shipping || 0,
@@ -66,6 +79,8 @@ export default function Pricing() {
     voucher_rate: (+f.voucher || 0) / 100, target_margin: (+f.margin || 0) / 100,
     return_rate: (+f.return_rate || 0) / 100, return_cost: +f.return_cost || 0,
     price: f.price === '' ? null : +f.price,
+    fulfillment: f.fulfillment, weight_g: +f.weight_g || 0, length_cm: +f.length_cm || 0,
+    width_cm: +f.width_cm || 0, height_cm: +f.height_cm || 0, cover_days: Math.max(+f.cover_days || 1, 1),
   }), [f])
 
   // Tự tính lại khi người dùng đổi số liệu (chờ 300ms để khỏi gọi liên tục)
@@ -84,7 +99,7 @@ export default function Pricing() {
   }, [body, f.category])
 
   async function save() {
-    const title = `${f.category}: vốn ${vnd(f.cost)} → bán ${vnd(res.simulation.price)}`
+    const title = `${f.category}${f.fulfillment === 'fbs' ? ' (FBS)' : ''}: vốn ${vnd(f.cost)} → bán ${vnd(res.simulation.price)}`
     await api('/history', { method: 'POST', body: { kind: 'pricing', title, payload: { form: f, summary: { price: res.simulation.price, profit: res.simulation.profit_per_order, status: res.simulation.status } } } })
     toast('Đã lưu kịch bản'); loadSaved()
   }
@@ -102,6 +117,14 @@ export default function Pricing() {
       <div className="grid-2">
         <section className="panel stack">
           <h2>Sản phẩm</h2>
+          {products.length > 0 && (
+            <Field label="Lấy từ danh mục sản phẩm" hint="Điền sẵn giá vốn, khối lượng và kích thước">
+              <select className="select" defaultValue="" onChange={(e) => pick(e.target.value)}>
+                <option value="">Chọn sản phẩm</option>
+                {products.map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}
+              </select>
+            </Field>
+          )}
           <Field label="Ngành hàng" hint="Quyết định phí cố định áp dụng">
             <select className="select" value={f.category} onChange={(e) => set('category')(e.target.value)}>
               <option value="">Chọn ngành hàng</option>
@@ -124,6 +147,21 @@ export default function Pricing() {
             <input type="checkbox" checked={f.voucher_xtra} onChange={(e) => set('voucher_xtra')(e.target.checked)} />
             <span>Voucher Xtra</span>
           </label>
+
+          <h2 style={{ marginTop: 6 }}>Cách giao hàng</h2>
+          <div className="choice" role="radiogroup" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <label><input type="radio" name="ful" checked={f.fulfillment === 'self'} onChange={() => set('fulfillment')('self')} /><b>Tự giao</b><small className="muted">Shop tự đóng gói, gửi đơn vị vận chuyển</small></label>
+            <label><input type="radio" name="ful" checked={f.fulfillment === 'fbs'} onChange={() => set('fulfillment')('fbs')} /><b>FBS</b><small className="muted">Hàng nằm kho Shopee, sàn đóng gói và giao</small></label>
+          </div>
+          {f.fulfillment === 'fbs' && (
+            <div className="cols-2">
+              <Field label="Khối lượng đóng gói"><NumberInput value={f.weight_g} onChange={set('weight_g')} suffix="g" /></Field>
+              <Field label="Gửi kho đủ bán" hint="Ảnh hưởng phí lưu kho"><NumberInput value={f.cover_days} onChange={set('cover_days')} suffix="ngày" min={1} /></Field>
+              <Field label="Dài"><NumberInput value={f.length_cm} onChange={set('length_cm')} suffix="cm" /></Field>
+              <Field label="Rộng"><NumberInput value={f.width_cm} onChange={set('width_cm')} suffix="cm" /></Field>
+              <Field label="Cao"><NumberInput value={f.height_cm} onChange={set('height_cm')} suffix="cm" /></Field>
+            </div>
+          )}
 
           <h2 style={{ marginTop: 6 }}>Kịch bản rủi ro</h2>
           <div className="cols-2">
@@ -168,7 +206,7 @@ export default function Pricing() {
               {sim.status === 'yellow' && <div style={{ marginTop: 16 }}><Alert kind="warn">Có lời nhưng thấp hơn biên {f.margin}% bạn mong muốn. Một đợt voucher hoặc vài đơn hoàn có thể xóa hết lợi nhuận.</Alert></div>}
 
               <div className="row between" style={{ marginTop: 20 }}>
-                <small className="muted">Bảng phí áp dụng từ {res.fee_effective_date}</small>
+                <small className="muted">Bảng phí áp dụng từ {res.fee_effective_date}{res.fbs && ` · FBS mỗi đơn: xử lý ${vnd(res.fbs.fulfillment)}, lưu kho ${vnd(res.fbs.storage + res.fbs.long_term)}, nhập kho ${vnd(res.fbs.inbound)}`}</small>
                 <button className="btn ghost" onClick={save}><BookmarkPlus size={16} />Lưu kịch bản</button>
               </div>
             </section>
@@ -188,7 +226,7 @@ export default function Pricing() {
                 </div>
                 <div className="row" style={{ gap: 4 }}>
                   <span className={`badge ${STATUS[s.payload.summary.status].cls}`}>{STATUS[s.payload.summary.status].label}</span>
-                  <button className="btn ghost sm" onClick={() => setF(s.payload.form)}>Dùng lại</button>
+                  <button className="btn ghost sm" onClick={() => setF({ ...INIT, ...s.payload.form })}>Dùng lại</button>
                   <button className="btn danger sm" aria-label="Xóa kịch bản" onClick={() => remove(s.id)}><Trash2 size={15} /></button>
                 </div>
               </div>

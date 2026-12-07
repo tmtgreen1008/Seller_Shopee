@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { api, pct, vnd } from '../api'
 import { Alert, Field, NumberInput, PageHead, useToast } from '../ui'
+import AdminFbs from './AdminFbs'
 
 const today = () => new Date().toISOString().slice(0, 10)
 const FEE0 = { category: '', commission: 8, payment: 5, freeship: 6, voucher: 3, fixed_fee: 3000, effective_date: today(), note: '' }
@@ -36,14 +37,15 @@ export default function Admin() {
 
   return (
     <>
-      <PageHead title="Quản trị">Cấu hình bảng phí sàn và danh sách từ khóa vi phạm. Mọi tính toán của người bán dựa trên các số liệu này.</PageHead>
+      <PageHead title="Quản trị">Cấu hình bảng phí sàn, biểu phí FBS và danh sách từ khóa vi phạm. Mọi tính toán của người bán dựa trên các số liệu này.</PageHead>
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === 'fees'} className={tab === 'fees' ? 'on' : ''} onClick={() => setTab('fees')}>Bảng phí sàn</button>
+        <button role="tab" aria-selected={tab === 'fbs'} className={tab === 'fbs' ? 'on' : ''} onClick={() => setTab('fbs')}>Phí FBS</button>
         <button role="tab" aria-selected={tab === 'kws'} className={tab === 'kws' ? 'on' : ''} onClick={() => setTab('kws')}>Từ khóa vi phạm</button>
       </div>
       {error && <div style={{ marginBottom: 14 }}><Alert kind="bad">{error}</Alert></div>}
 
-      {tab === 'fees' ? (
+      {tab === 'fbs' ? <AdminFbs /> : tab === 'fees' ? (
         <>
           <Alert kind="info">Muốn đổi mức phí, hãy thêm dòng mới cùng ngành hàng với ngày hiệu lực mới. Dòng cũ được giữ làm lịch sử và hệ thống dùng dòng mới nhất đã tới hạn. Số liệu mẫu ban đầu cần đối chiếu chính sách Shopee hiện hành.</Alert>
           <section className="panel" style={{ marginTop: 18 }}>

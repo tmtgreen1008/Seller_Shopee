@@ -38,3 +38,12 @@ class FeeRule(Base):
     fixed_fee: Mapped[float] = mapped_column(Float, default=0.0)
     effective_date: Mapped[date] = mapped_column(Date, default=date.today)
     note: Mapped[str] = mapped_column(String(500), default="")
+
+
+class BannedKeyword(Base):
+    """Từ khóa dễ vi phạm chính sách; Admin quản lý."""
+    __tablename__ = "banned_keywords"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    keyword: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    severity: Mapped[str] = mapped_column(String(10), default="medium")  # low | medium | high
+    reason: Mapped[str] = mapped_column(String(500), default="")

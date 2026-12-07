@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import Bundling from './Bundling'
+import Listing from './Listing'
 import './App.css'
 
 const API = 'http://127.0.0.1:8000/api'
@@ -59,10 +60,14 @@ export default function App() {
   const nav = (
     <nav>
       <button className={tab === 'pricing' ? 'on' : ''} onClick={() => setTab('pricing')}>Định giá</button>
+      <button className={tab === 'listing' ? 'on' : ''} onClick={() => setTab('listing')}>Niêm yết</button>
       <button className={tab === 'bundling' ? 'on' : ''} onClick={() => setTab('bundling')}>Combo</button>
       <button onClick={() => { localStorage.removeItem('token'); setToken('') }}>Đăng xuất</button>
     </nav>
   )
+  if (tab === 'listing') {
+    return <main>{nav}<Listing token={token} /></main>
+  }
   if (tab === 'bundling') {
     return <main>{nav}<Bundling token={token} /></main>
   }

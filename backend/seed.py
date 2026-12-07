@@ -13,7 +13,7 @@ from datetime import date
 from sqlalchemy import select
 
 from app.db import Base, SessionLocal, engine
-from app.models import FeeRule, User
+from app.models import BannedKeyword, FeeRule, User
 from app.security import hash_password
 
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@launchpad.local")
@@ -29,6 +29,24 @@ FEES = [
     ("Nhà cửa & đời sống",   0.08, 0.05, 0.06, 0.03, 3000),
     ("Đồ chơi",              0.07, 0.05, 0.06, 0.03, 3000),
     ("Thực phẩm",            0.06, 0.05, 0.06, 0.03, 3000),
+]
+
+# (từ khóa, mức độ, lý do) - DANH SÁCH MẪU, cần đối chiếu quy định đăng bán của Shopee
+BANNED = [
+    ("tốt nhất", "medium", "Từ so sánh tuyệt đối, khó chứng minh"),
+    ("số 1", "medium", "Từ so sánh tuyệt đối, khó chứng minh"),
+    ("rẻ nhất", "medium", "Từ so sánh tuyệt đối, khó chứng minh"),
+    ("cam kết 100%", "medium", "Cam kết tuyệt đối"),
+    ("hàng fake", "high", "Nhắc đến hàng giả/nhái"),
+    ("hàng nhái", "high", "Nhắc đến hàng giả/nhái"),
+    ("super fake", "high", "Nhắc đến hàng giả/nhái"),
+    ("chữa bệnh", "high", "Công dụng y tế không được phép với hàng thông thường"),
+    ("đặc trị", "high", "Công dụng y tế không được phép với hàng thông thường"),
+    ("giảm cân nhanh", "high", "Cam kết công dụng sức khỏe"),
+    ("tiktok", "medium", "Nhắc đến nền tảng khác"),
+    ("lazada", "medium", "Nhắc đến nền tảng khác"),
+    ("zalo", "high", "Dẫn khách ra ngoài sàn"),
+    ("inbox shop", "low", "Có thể dẫn giao dịch ngoài sàn"),
 ]
 
 
@@ -47,8 +65,11 @@ def main() -> None:
                            freeship_xtra_rate=fs, voucher_xtra_rate=vx, fixed_fee=fixed,
                            effective_date=date.today(), note=NOTE))
             added += 1
+        for kw, sev, reason in BANNED:
+            if not db.scalar(select(BannedKeyword).where(BannedKeyword.keyword == kw)):
+                db.add(BannedKeyword(keyword=kw, severity=sev, reason=reason))
         db.commit()
-        print(f"Đã thêm {added} dòng phí mẫu.")
+        print(f"Đã thêm {added} dòng phí mẫu và từ khóa cấm mẫu.")
 
 
 if __name__ == "__main__":

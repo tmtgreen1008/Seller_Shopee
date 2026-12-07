@@ -8,9 +8,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import bundling, pricing
+from . import bundling, listing, pricing
 from .db import Base, engine, get_db
-from .models import FeeRule, Shop, User
+from .models import BannedKeyword, FeeRule, Shop, User
 from .security import (create_token, current_user, hash_password,
                        require_admin, verify_password)
 
@@ -100,6 +100,58 @@ def add_fee(body: FeeRuleIn, _: User = Depends(require_admin), db: Session = Dep
     db.add(rule)
     db.commit()
     return {"id": rule.id}
+
+
+# ---------- Guided Listing & Compliance ----------
+class ListingIn(BaseModel):
+    brand: str = ""
+    product_type: str = Field(min_length=1)
+    feature: str = ""
+    material: str = ""
+    spec: str = ""
+    audience: str = ""
+    origin: str = ""
+    selling_points: str = ""
+    usage: str = ""
+
+
+def _banned(db: Session) -> list[dict]:
+    return [{"keyword": b.keyword, "severity": b.severity, "reason": b.reason}
+            for b in db.scalars(select(BannedKeyword))]
+
+
+@app.post("/api/listing/optimize")
+def optimize_listing(body: ListingIn, _: User = Depends(current_user), db: Session = Depends(get_db)):
+    return listing.optimize(body.model_dump(), _banned(db))
+
+
+class CheckIn(BaseModel):
+    text: str
+
+
+@app.post("/api/compliance/check")
+def check_text(body: CheckIn, _: User = Depends(current_user), db: Session = Depends(get_db)):
+    return {"issues": listing.compliance_check(body.text, _banned(db))}
+
+
+class BannedIn(BaseModel):
+    keyword: str = Field(min_length=1)
+    severity: str = Field("medium", pattern="^(low|medium|high)$")
+    reason: str = ""
+
+
+@app.get("/api/compliance/keywords")
+def list_banned(_: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _banned(db)
+
+
+@app.post("/api/compliance/keywords")
+def add_banned(body: BannedIn, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    if db.scalar(select(BannedKeyword).where(BannedKeyword.keyword == body.keyword)):
+        raise HTTPException(409, "Từ khóa đã tồn tại")
+    db.add(BannedKeyword(**body.model_dump()))
+    db.commit()
+    return {"ok": True}
 
 
 # ---------- Smart Bundling ----------

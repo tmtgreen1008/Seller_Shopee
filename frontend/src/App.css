@@ -10,3 +10,5 @@ nav { display: flex; gap: .5rem; margin-bottom: 1rem; }
 nav .on { font-weight: 700; border-bottom: 2px solid #ee4d2d; }
 table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .9rem; }
 th, td { border-bottom: 1px solid #eee; padding: .4rem; text-align: left; }
+textarea { padding: .5rem; font-family: inherit; }
+pre { white-space: pre-wrap; background: #fafafa; padding: .8rem; border-radius: 6px; }

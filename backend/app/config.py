@@ -5,6 +5,7 @@ khóa bí mật hoặc mật khẩu Admin mặc định của môi trường ph�
 """
 import os
 import pathlib
+from datetime import date, datetime, timedelta, timezone
 
 _env = pathlib.Path(__file__).resolve().parents[1] / ".env"
 if _env.exists():
@@ -52,3 +53,20 @@ def check_production(is_production: bool = IS_PRODUCTION, secret: str = SECRET_K
         problems.append("CORS_ORIGINS phải là địa chỉ giao diện thật, không phải localhost hay *")
     if problems:
         raise RuntimeError("Cấu hình chưa an toàn để triển khai: " + "; ".join(problems))
+
+
+# Việt Nam không đổi giờ theo mùa nên dùng độ lệch cố định UTC+7 (không cần gói tzdata trên Windows).
+VN_TZ = timezone(timedelta(hours=7), "Asia/Ho_Chi_Minh")
+
+
+def today_vn() -> date:
+    """Ngày hiện tại theo giờ Việt Nam, dùng để xác định dòng phí nào đang áp dụng.
+
+    Máy chủ thuê ngoài thường chạy giờ UTC; dùng date.today() thì phí mới sẽ lệch 7 tiếng.
+    """
+    return datetime.now(VN_TZ).date()
+
+
+def utcnow() -> datetime:
+    """Thời điểm UTC không kèm múi giờ (SQLite lưu dạng này); API trả ra kèm hậu tố Z."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)

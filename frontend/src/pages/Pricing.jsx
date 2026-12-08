@@ -170,7 +170,7 @@ export default function Pricing() {
           </div>
           <Field label="Thử một mức giá bán" hint="Để trống để dùng giá đề xuất">
             <div className="row" style={{ flexWrap: 'nowrap' }}>
-              <NumberInput value={f.price} onChange={set('price')} suffix="đ" placeholder={res ? String(res.target_price) : ''} />
+              <NumberInput value={f.price} onChange={set('price')} suffix="đ" placeholder={res?.target_price ? String(res.target_price) : ''} />
               {f.price !== '' && <button type="button" className="btn ghost sm" onClick={() => set('price')('')}><RotateCcw size={14} />Đặt lại</button>}
             </div>
           </Field>
@@ -185,8 +185,8 @@ export default function Pricing() {
           {sim && (
             <section className="panel">
               <div className="kpis">
-                <div className="kpi"><small>Giá hòa vốn</small><div className="v">{vnd(res.breakeven_price)}</div><small>Bán thấp hơn là lỗ</small></div>
-                <div className="kpi"><small>Giá đề xuất</small><div className="v"><span className="mark">{vnd(res.target_price)}</span></div><small>Đạt biên {f.margin}%</small></div>
+                <div className="kpi"><small>Giá hòa vốn</small><div className="v">{vnd(res.breakeven_price)}</div><small>{+f.return_rate > 0 ? 'Đã tính hoàn đơn; thấp hơn là lỗ' : 'Bán thấp hơn là lỗ'}</small></div>
+                <div className="kpi"><small>Giá đề xuất</small><div className="v">{res.target_price === null ? '—' : <span className="mark">{vnd(res.target_price)}</span>}</div><small>{res.target_price === null ? `Không đạt được biên ${f.margin}% với mức phí này` : `Đạt biên ${f.margin}% sau hoàn đơn`}</small></div>
                 <div className="kpi"><small>Đang xét giá</small><div className="v">{vnd(sim.price)}</div><small>{f.price === '' ? 'Bằng giá đề xuất' : 'Giá bạn nhập'}</small></div>
               </div>
 

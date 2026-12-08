@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from sqlalchemy import String, Float, Integer, Date, DateTime, ForeignKey, Boolean, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from .config import today_vn, utcnow
 from .db import Base
 
 
@@ -12,7 +13,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20), default="seller")  # seller | admin
     experience_level: Mapped[str] = mapped_column(String(20), default="beginner")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     shops: Mapped[list["Shop"]] = relationship(back_populates="owner")
 
 
@@ -38,7 +39,7 @@ class FeeRule(Base):
     freeship_xtra_rate: Mapped[float] = mapped_column(Float, default=0.0)
     voucher_xtra_rate: Mapped[float] = mapped_column(Float, default=0.0)
     fixed_fee: Mapped[float] = mapped_column(Float, default=0.0)
-    effective_date: Mapped[date] = mapped_column(Date, default=date.today)
+    effective_date: Mapped[date] = mapped_column(Date, default=today_vn)
     note: Mapped[str] = mapped_column(String(500), default="")
 
 
@@ -59,7 +60,7 @@ class SavedItem(Base):
     kind: Mapped[str] = mapped_column(String(20), index=True)
     title: Mapped[str] = mapped_column(String(255))
     payload: Mapped[str] = mapped_column(Text)  # JSON
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class FbsConfig(Base):
@@ -72,7 +73,7 @@ class FbsConfig(Base):
     long_term_after_days: Mapped[int] = mapped_column(Integer, default=90)
     long_term_per_m3_day: Mapped[float] = mapped_column(Float, default=0.0)
     inbound_per_unit: Mapped[float] = mapped_column(Float, default=0.0)
-    effective_date: Mapped[date] = mapped_column(Date, default=date.today)
+    effective_date: Mapped[date] = mapped_column(Date, default=today_vn)
     note: Mapped[str] = mapped_column(String(500), default="")
 
 
@@ -99,4 +100,4 @@ class AuditLog(Base):
     actor_email: Mapped[str] = mapped_column(String(255))
     action: Mapped[str] = mapped_column(String(50), index=True)
     detail: Mapped[str] = mapped_column(String(1000), default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

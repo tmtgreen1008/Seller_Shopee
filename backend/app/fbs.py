@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
+from .bundling import norm_text
+
 Z_SCORE = {0.9: 1.2816, 0.95: 1.6449, 0.98: 2.0537, 0.99: 2.3263}
 
 
@@ -95,9 +97,10 @@ def compare(price: float, platform_fee_rate: float, platform_fixed_fee: float, c
                                           "long_term": fbs["long_term"], "inbound": fbs["inbound"]})
     diff = fbs_m["profit_per_month"] - self_m["profit_per_month"]
     # Mức tăng đơn tối thiểu để FBS hòa với tự giao (nếu FBS lỗ/đơn thì không bao giờ hòa)
+    # Tự giao lỗ/hòa mà FBS có lãi thì FBS thắng ngay cả khi không tăng đơn: cần 0%.
     breakeven_uplift = None
     if fbs_profit > 0 and self_orders > 0:
-        breakeven_uplift = round(self_profit * self_orders / (fbs_profit * daily_sales * 30) - 1, 6)
+        breakeven_uplift = round(max(0.0, self_profit * self_orders / (fbs_profit * daily_sales * 30) - 1), 6)
     return {"self": self_m, "fbs": fbs_m, "monthly_difference": round(diff),
             "better": "fbs" if diff > 0 else "self" if diff < 0 else "equal",
             "breakeven_uplift": breakeven_uplift}
@@ -109,7 +112,7 @@ QTY_COLS = ["số lượng", "quantity", "qty"]
 
 
 def _find(df: pd.DataFrame, names: list[str]) -> str | None:
-    low = {str(c).strip().lower(): c for c in df.columns}
+    low = {norm_text(c).lower(): c for c in df.columns}
     return next((low[n] for n in names if n in low), None)
 
 
@@ -117,7 +120,8 @@ def parse_dates(col: pd.Series) -> pd.Series:
     """Đọc ngày: ưu tiên dạng ISO (2026-11-02), còn lại theo kiểu Việt Nam ngày/tháng/năm (02/11/2026)."""
     raw = col.astype(str).str.strip()
     iso = pd.to_datetime(raw, errors="coerce", format="ISO8601")
-    vn = pd.to_datetime(raw.where(iso.isna()), errors="coerce", dayfirst=True)
+    # format="mixed": mỗi ô tự nhận dạng riêng, file trộn "02/11/2026" và "02-11-2026 14:30" không bị mất dòng
+    vn = pd.to_datetime(raw.where(iso.isna()), errors="coerce", dayfirst=True, format="mixed")
     return iso.fillna(vn).dt.normalize()
 
 
@@ -129,7 +133,7 @@ def daily_sales(df: pd.DataFrame, item_col: str) -> tuple[pd.DataFrame, int]:
     qty_col = _find(df, QTY_COLS)
     d = pd.DataFrame({
         "date": parse_dates(df[date_col]),
-        "sku": df[item_col].astype(str).str.strip(),
+        "sku": df[item_col].astype(str).map(norm_text),
         "qty": pd.to_numeric(df[qty_col], errors="coerce").fillna(1) if qty_col else 1,
     }).dropna(subset=["date"])
     if d.empty:
@@ -147,7 +151,9 @@ def plan_inventory(table: pd.DataFrame, lead_time_days: float, cover_days: float
     Tồn kho an toàn = z × σ_ngày × √(thời gian nhập kho)
     Điểm đặt hàng lại = nhu cầu trung bình × thời gian nhập kho + tồn kho an toàn
     Lượng nên gửi (chỉ khi tồn hiện có ≤ điểm đặt hàng lại)
-        = nhu cầu trung bình × số ngày muốn đủ bán + tồn kho an toàn − tồn hiện có
+        = nhu cầu trung bình × (thời gian nhập kho + số ngày muốn đủ bán) + tồn kho an toàn − tồn hiện có
+    (hàng vẫn bán ra trong lúc lô mới đang trên đường vào kho, nên phải bù phần đó
+    để khi về kho còn đủ bán `cover_days` ngày)
     """
     z = Z_SCORE.get(service_level, 1.6449)
     stock = stock or {}
@@ -160,9 +166,10 @@ def plan_inventory(table: pd.DataFrame, lead_time_days: float, cover_days: float
         rop = avg * lead_time_days + safety
         on_hand = float(stock.get(sku, 0))
         need_now = avg > 0 and on_hand <= rop
-        send = max(0.0, avg * cover_days + safety - on_hand) if need_now else 0.0
+        send = max(0.0, avg * (lead_time_days + cover_days) + safety - on_hand) if need_now else 0.0
         days_left = on_hand / avg if avg > 0 else None
-        target_days = (on_hand + send) / avg if avg > 0 else None
+        # Số ngày đủ bán tính từ lúc lô mới về kho (đã trừ phần bán trong thời gian nhập kho)
+        target_days = max(0.0, on_hand + send - avg * lead_time_days) / avg if avg > 0 else None
 
         status = "ok"
         if avg == 0:
@@ -180,7 +187,7 @@ def plan_inventory(table: pd.DataFrame, lead_time_days: float, cover_days: float
         p = products.get(sku)
         if p and fees and avg > 0:
             vol = volume_m3(p["length_cm"], p["width_cm"], p["height_cm"])
-            units_avg = (on_hand + send) / 2  # tồn bình quân trong chu kỳ
+            units_avg = (max(0.0, on_hand - avg * lead_time_days) + send) / 2  # tồn bình quân sau khi lô mới về
             row["storage_cost_month"] = round(units_avg * vol * fees.storage_per_m3_day * 30)
         rows.append(row)
     order = {"long_term_risk": 0, "reorder": 1, "ok": 2, "no_sales": 3}

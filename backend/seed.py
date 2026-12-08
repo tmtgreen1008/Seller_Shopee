@@ -77,7 +77,7 @@ def main() -> None:
                 continue
             db.add(FeeRule(category=cat, commission_rate=com, payment_rate=pay,
                            freeship_xtra_rate=fs, voucher_xtra_rate=vx, fixed_fee=fixed,
-                           effective_date=date.today(), note=NOTE))
+                           effective_date=config.today_vn(), note=NOTE))
             added += 1
         for kw, sev, reason in BANNED:
             if not db.scalar(select(BannedKeyword).where(BannedKeyword.keyword == kw)):
@@ -88,7 +88,7 @@ def main() -> None:
                 tiers=json.dumps([{"max_weight_g": 200, "fee": 6000}, {"max_weight_g": 500, "fee": 8000},
                                   {"max_weight_g": 1000, "fee": 10000}, {"max_weight_g": 2000, "fee": 14000}]),
                 extra_per_500g=2000, storage_per_m3_day=5000, long_term_after_days=90,
-                long_term_per_m3_day=15000, inbound_per_unit=500, effective_date=date.today(),
+                long_term_per_m3_day=15000, inbound_per_unit=500, effective_date=config.today_vn(),
                 note="Số liệu mẫu để demo - cần đối chiếu biểu phí FBS hiện hành"))
         db.commit()
         print(f"Đã thêm {added} dòng phí mẫu, từ khóa cấm mẫu và biểu phí FBS mẫu.")

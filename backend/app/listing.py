@@ -5,8 +5,11 @@ import unicodedata
 TITLE_MAX = 120
 STOPWORDS = {"và", "cho", "của", "với", "các", "một", "những", "là", "có", "để", "the", "a", "of", "and"}
 
-PHONE_RE = re.compile(r"(?<!\d)(?:\+?84|0)\d{9,10}(?!\d)")
-URL_RE = re.compile(r"(https?://|www\.)\S+|\b\S+\.(com|vn|net)\b", re.I)
+# Di động 0[3,5,7,8,9]xxxxxxxx, cố định 02xxxxxxxxx; đầu +84/84 thay cho số 0.
+PHONE_RE = re.compile(r"(?<!\d)(?:\+?84|0)(?:[35789]\d{8}|2\d{9})(?!\d)")
+# Dấu cách, chấm, gạch giữa các chữ số ("0912 345 678", "0912.345.678") bị bỏ trước khi dò số điện thoại
+DIGIT_SEP_RE = re.compile(r"(?<=\d)[\s.\-]+(?=\d)")
+URL_RE = re.compile(r"(https?://|www\.)\S+|\b[\w-]+\.(com|vn|net|org|info|me|ly|shop|store|io|xyz|link)\b(/\S*)?", re.I)
 
 
 def _norm(s: str) -> str:
@@ -30,7 +33,9 @@ def build_title(p: dict) -> dict:
     title = " ".join(words)
     truncated = len(title) > TITLE_MAX
     if truncated:
-        title = title[:TITLE_MAX].rsplit(" ", 1)[0]
+        # Ký tự thứ 121 là dấu cách thì 120 ký tự đầu đã kết thúc trọn một từ; ngược lại bỏ từ bị cắt dở
+        title = title[:TITLE_MAX] if title[TITLE_MAX] == " " else title[:TITLE_MAX].rsplit(" ", 1)[0]
+        title = title.rstrip()
     return {"title": title, "length": len(title), "truncated": truncated}
 
 
@@ -81,13 +86,13 @@ def suggest_keywords(p: dict, title: str, limit: int = 15) -> list[str]:
 
 def compliance_check(text: str, banned: list[dict]) -> list[dict]:
     """banned: [{keyword, severity, reason}]. Trả về các vi phạm tìm thấy."""
-    t = _norm(text).lower()
+    t = _clean(text).lower()
     issues = []
     for b in banned:
-        kw = _norm(b["keyword"]).lower()
+        kw = _clean(b["keyword"]).lower()
         if kw and re.search(rf"(?<!\w){re.escape(kw)}(?!\w)", t):
             issues.append({"keyword": b["keyword"], "severity": b["severity"], "reason": b["reason"]})
-    if PHONE_RE.search(t):
+    if PHONE_RE.search(DIGIT_SEP_RE.sub("", t)):
         issues.append({"keyword": "số điện thoại", "severity": "high",
                        "reason": "Không để thông tin liên hệ ngoài sàn trong tên/mô tả"})
     if URL_RE.search(t):

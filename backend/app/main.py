@@ -3,10 +3,12 @@ import time
 from datetime import date
 from typing import Optional
 
-from fastapi import Depends, FastAPI, File, HTTPException, Response, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -32,6 +34,26 @@ app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
                    allow_methods=["*"], allow_headers=["*"])
 
 
+@app.exception_handler(RequestValidationError)
+async def _validation_error(_, exc: RequestValidationError):
+    """Trả lỗi 422 không kèm giá trị đã gửi: giá trị Infinity/NaN hay file lớn không đưa được
+    vào JSON (gây lỗi 500), và cũng không cần lặp lại dữ liệu người dùng trong phản hồi."""
+    errors = [{"loc": [str(x) for x in e.get("loc", ())], "msg": str(e.get("msg", "")), "type": e.get("type")}
+              for e in exc.errors()]
+    msgs = [e["msg"].removeprefix("Value error, ") for e in errors if e["type"] == "value_error"]
+    return JSONResponse(status_code=422, content={"detail": msgs[0] if len(msgs) == 1 else errors})
+
+
+class In(BaseModel):
+    """Lớp gốc cho dữ liệu gửi lên: bỏ khoảng trắng thừa ở chuỗi (nên "   " không qua được min_length=1)
+    và từ chối Infinity/NaN (JSON của trình duyệt có thể gửi, lưu vào DB rồi thì mọi lần đọc đều lỗi)."""
+    model_config = ConfigDict(str_strip_whitespace=True, allow_inf_nan=False)
+
+
+def _iso_utc(dt) -> str:
+    return dt.isoformat() + "Z"
+
+
 def audit(db: Session, actor: User, action: str, detail: str = "") -> None:
     """Ghi nhật ký; commit do nơi gọi thực hiện cùng thay đổi chính."""
     db.add(AuditLog(actor_email=actor.email, action=action, detail=detail[:1000]))
@@ -39,14 +61,28 @@ def audit(db: Session, actor: User, action: str, detail: str = "") -> None:
 
 # ---------- Auth ----------
 class RegisterIn(BaseModel):
-    email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    email: str = Field(min_length=3, max_length=254, pattern=r"^\s*[^@\s]+@[^@\s]+\.[^@\s]+\s*$")
     password: str = Field(min_length=config.MIN_PASSWORD_LEN, max_length=72)
 
+    @field_validator("email")
+    @classmethod
+    def _email_lower(cls, v: str) -> str:
+        return v.strip().lower()  # S@x.vn và s@x.vn là một tài khoản
 
-# Chống dò mật khẩu: quá 5 lần sai trong 10 phút thì tạm khóa đăng nhập với email đó.
+
+# Chống dò mật khẩu, đếm số lần sai trong 10 phút theo hai khóa:
+#  - (địa chỉ IP, email): quá 5 lần thì tạm chặn email đó TỪ IP đó. Kẻ xấu cố tình nhập sai
+#    chỉ tự chặn mình, chủ tài khoản đăng nhập từ máy khác vẫn vào được.
+#  - riêng địa chỉ IP: quá 30 lần thì chặn IP, để không thử lần lượt hàng loạt email.
 # Lưu trong bộ nhớ tiến trình, đủ cho một máy chủ đơn; chạy nhiều tiến trình thì cần kho dùng chung.
-LOGIN_MAX_FAILS, LOGIN_WINDOW = 5, 600
+LOGIN_MAX_FAILS, LOGIN_MAX_FAILS_PER_IP, LOGIN_WINDOW = 5, 30, 600
 _login_fails: dict[str, list[float]] = {}
+
+
+def _sweep_login_fails() -> None:
+    now = time.monotonic()
+    for k in [k for k, v in _login_fails.items() if not v or now - v[-1] >= LOGIN_WINDOW]:
+        del _login_fails[k]
 
 
 def _recent_fails(key: str) -> list[float]:
@@ -59,9 +95,13 @@ def _recent_fails(key: str) -> list[float]:
     return fails
 
 
+def _user_by_email(db: Session, email: str) -> Optional[User]:
+    return db.scalar(select(User).where(func.lower(User.email) == email.strip().lower()))
+
+
 @app.post("/api/auth/register")
 def register(body: RegisterIn, db: Session = Depends(get_db)):
-    if db.scalar(select(User).where(User.email == body.email)):
+    if _user_by_email(db, body.email):
         raise HTTPException(409, "Email đã tồn tại")
     user = User(email=body.email, password_hash=hash_password(body.password),
                 experience_level="unset")
@@ -71,13 +111,21 @@ def register(body: RegisterIn, db: Session = Depends(get_db)):
 
 
 @app.post("/api/auth/login")
-def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
-    key = form.username.strip().lower()
-    if len(_recent_fails(key)) >= LOGIN_MAX_FAILS:
+def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    email = form.username.strip().lower()
+    if len(email) > 254 or len(form.password) > 1024:
+        raise HTTPException(401, "Sai email hoặc mật khẩu")
+    ip = request.client.host if request.client else "?"
+    key, ip_key = f"{ip}|{email}", f"ip|{ip}"
+    if len(_recent_fails(key)) >= LOGIN_MAX_FAILS or len(_recent_fails(ip_key)) >= LOGIN_MAX_FAILS_PER_IP:
         raise HTTPException(429, "Đăng nhập sai quá nhiều lần. Hãy thử lại sau 10 phút.")
-    user = db.scalar(select(User).where(User.email == form.username))
+    user = _user_by_email(db, email)
     if not user or not verify_password(form.password, user.password_hash):
-        _login_fails.setdefault(key, []).append(time.monotonic())
+        if len(_login_fails) > 10_000:
+            _sweep_login_fails()
+        now = time.monotonic()
+        _login_fails.setdefault(key, []).append(now)
+        _login_fails.setdefault(ip_key, []).append(now)
         raise HTTPException(401, "Sai email hoặc mật khẩu")
     _login_fails.pop(key, None)
     if not user.is_active:
@@ -107,7 +155,7 @@ def change_password(body: PasswordIn, user: User = Depends(current_user), db: Se
 
 
 # ---------- Me ----------
-class ShopIn(BaseModel):
+class ShopIn(In):
     name: str = Field(min_length=1, max_length=120)
     category: str = Field(min_length=1, max_length=120)
     freeship_xtra: bool = False
@@ -131,7 +179,7 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return _me(user, db)
 
 
-class OnboardIn(BaseModel):
+class OnboardIn(In):
     experience_level: str = Field(pattern="^(beginner|some|experienced)$")
     shop: ShopIn
 
@@ -155,21 +203,32 @@ def categories(_: User = Depends(current_user), db: Session = Depends(get_db)):
 
 
 # ---------- Saved history ----------
-class SaveIn(BaseModel):
+class SaveIn(In):
     kind: str = Field(pattern="^(pricing|listing)$")
     title: str = Field(min_length=1, max_length=255)
     payload: dict
 
+    @field_validator("payload")
+    @classmethod
+    def _payload_ok(cls, v: dict) -> dict:
+        try:
+            raw = json.dumps(v, ensure_ascii=False, allow_nan=False)
+        except ValueError:
+            raise ValueError("Dữ liệu lưu có giá trị số không hợp lệ (vô cực hoặc NaN)")
+        if len(raw) > 100_000:
+            raise ValueError("Dữ liệu lưu quá lớn (tối đa 100 KB)")
+        return v
+
 
 @app.get("/api/history")
-def history(kind: Optional[str] = None, limit: int = 20,
+def history(kind: Optional[str] = None, limit: int = Query(20, ge=1, le=100),
             user: User = Depends(current_user), db: Session = Depends(get_db)):
     q = select(SavedItem).where(SavedItem.user_id == user.id)
     if kind:
         q = q.where(SavedItem.kind == kind)
-    rows = db.scalars(q.order_by(SavedItem.id.desc()).limit(min(limit, 100))).all()
+    rows = db.scalars(q.order_by(SavedItem.id.desc()).limit(limit)).all()
     return [{"id": r.id, "kind": r.kind, "title": r.title, "payload": json.loads(r.payload),
-             "created_at": r.created_at.isoformat()} for r in rows]
+             "created_at": _iso_utc(r.created_at)} for r in rows]
 
 
 @app.post("/api/history")
@@ -208,27 +267,34 @@ def list_shops(user: User = Depends(current_user), db: Session = Depends(get_db)
 
 
 # ---------- Fee rules (Admin) ----------
-class FeeRuleIn(BaseModel):
+class FeeRuleIn(In):
     category: str = Field(min_length=1, max_length=100)
     commission_rate: float = Field(ge=0, lt=1)
     payment_rate: float = Field(0.05, ge=0, lt=1)
     freeship_xtra_rate: float = Field(0, ge=0, lt=1)
     voucher_xtra_rate: float = Field(0, ge=0, lt=1)
     fixed_fee: float = Field(0, ge=0)
-    effective_date: date = Field(default_factory=date.today)
-    note: str = ""
+    effective_date: date = Field(default_factory=config.today_vn)
+    note: str = Field("", max_length=500)
+
+    @model_validator(mode="after")
+    def _total_below_100(self):
+        total = self.commission_rate + self.payment_rate + self.freeship_xtra_rate + self.voucher_xtra_rate
+        if total >= 1:
+            raise ValueError(f"Tổng các loại phí là {total:.0%}, phải dưới 100% giá bán")
+        return self
 
 
 def _latest_rule(db: Session, category: str) -> Optional[FeeRule]:
     return db.scalar(select(FeeRule).where(FeeRule.category == category,
-                                           FeeRule.effective_date <= date.today())
+                                           FeeRule.effective_date <= config.today_vn())
                      .order_by(FeeRule.effective_date.desc(), FeeRule.id.desc()))
 
 
 @app.get("/api/fees")
 def list_fees(_: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.scalars(select(FeeRule).order_by(FeeRule.category, FeeRule.effective_date.desc(), FeeRule.id.desc())).all()
-    today, seen, out = date.today(), set(), []
+    today, seen, out = config.today_vn(), set(), []
     for r in rows:
         d = {c.name: getattr(r, c.name) for c in FeeRule.__table__.columns}
         if r.effective_date > today:
@@ -261,7 +327,7 @@ def add_fee(body: FeeRuleIn, admin: User = Depends(require_admin), db: Session =
 
 
 # ---------- Guided Listing & Compliance ----------
-class ListingIn(BaseModel):
+class ListingIn(In):
     brand: str = ""
     product_type: str = Field(min_length=1)
     feature: str = ""
@@ -283,7 +349,7 @@ def optimize_listing(body: ListingIn, _: User = Depends(current_user), db: Sessi
     return listing.optimize(body.model_dump(), _banned(db))
 
 
-class CheckIn(BaseModel):
+class CheckIn(In):
     text: str
 
 
@@ -292,7 +358,7 @@ def check_text(body: CheckIn, _: User = Depends(current_user), db: Session = Dep
     return {"issues": listing.compliance_check(body.text, _banned(db))}
 
 
-class BannedIn(BaseModel):
+class BannedIn(In):
     keyword: str = Field(min_length=1)
     severity: str = Field("medium", pattern="^(low|medium|high)$")
     reason: str = ""
@@ -351,7 +417,7 @@ def update_banned(kid: int, body: BannedIn, admin: User = Depends(require_admin)
     return {"ok": True}
 
 
-class BulkIn(BaseModel):
+class BulkIn(In):
     text: str = Field(max_length=200_000)
 
 
@@ -386,42 +452,73 @@ def bulk_banned(body: BulkIn, admin: User = Depends(require_admin), db: Session 
 
 
 # ---------- Smart Bundling ----------
+MAX_UPLOAD_MB = 10
+
+
+def _read_upload(file: UploadFile) -> bytes:
+    """Đọc file tải lên, tối đa MAX_UPLOAD_MB. Chỉ nhận CSV/XLSX."""
+    name = (file.filename or "").lower()
+    if not name.endswith((".csv", ".xlsx", ".xlsm")):
+        raise HTTPException(422, "Chỉ nhận file .csv hoặc .xlsx")
+    limit = int(MAX_UPLOAD_MB * 1024 * 1024)
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(413, f"File lớn hơn {MAX_UPLOAD_MB} MB. Hãy lọc bớt khoảng thời gian rồi tải lại.")
+    return data
+
+
+# Các route xử lý file dùng `def` (không phải async def): FastAPI chạy chúng trong luồng riêng,
+# nên một lần phân tích nặng không làm treo các yêu cầu của người dùng khác.
 @app.post("/api/bundling/analyze")
-async def analyze_orders(file: UploadFile = File(...), min_support: float = 0.02,
-                         min_confidence: float = 0.3, min_lift: float = 1.0,
-                         _: User = Depends(current_user)):
-    content = await file.read()
+def analyze_orders(file: UploadFile = File(...), min_support: float = 0.02,
+                   min_confidence: float = 0.3, min_lift: float = 1.0,
+                   _: User = Depends(current_user)):
+    content = _read_upload(file)
     try:
+        bundling.check_thresholds(min_support, min_confidence, min_lift)
         df = bundling.read_orders(content, file.filename or "")
         tx = bundling.build_transactions(df)
     except Exception as e:
         raise HTTPException(422, f"Không đọc được file đơn hàng: {e}")
-    return bundling.mine_rules(tx, min_support, min_confidence, min_lift)
+    try:
+        return bundling.mine_rules(tx, min_support, min_confidence, min_lift)
+    except (ValueError, MemoryError) as e:
+        raise HTTPException(422, f"Không phân tích được với ngưỡng này: {e}. Hãy tăng tần suất tối thiểu.")
 
 
 @app.post("/api/bundling/benchmark")
-async def benchmark_algorithms(file: UploadFile = File(...),
-                               supports: str = "0.1,0.05,0.02,0.01",
-                               _: User = Depends(current_user)):
+def benchmark_algorithms(file: UploadFile = File(...),
+                         supports: str = "0.1,0.05,0.02,0.01",
+                         _: User = Depends(current_user)):
+    content = _read_upload(file)
     try:
         sups = sorted({float(x) for x in supports.split(",") if x.strip()}, reverse=True)
-        if not sups or any(not 0 < x <= 1 for x in sups) or len(sups) > 8:
-            raise ValueError("supports phải là 1-8 giá trị trong (0, 1]")
-        df = bundling.read_orders(await file.read(), file.filename or "")
+        # Apriori bùng nổ thời gian/bộ nhớ khi support quá nhỏ nên đặt sàn 1%
+        if not sups or any(not 0.01 <= x <= 1 for x in sups) or len(sups) > 8:
+            raise ValueError("supports phải là 1-8 giá trị trong khoảng 0.01 đến 1")
+        df = bundling.read_orders(content, file.filename or "")
         tx = bundling.build_transactions(df)
     except Exception as e:
         raise HTTPException(422, f"Không thể chạy so sánh: {e}")
     return bundling.benchmark(tx, sups)
 
 
-class ExportIn(BaseModel):
-    rules: list[dict]
+class RuleIn(In):
+    antecedents: list[str] = Field(min_length=1, max_length=20)
+    consequents: list[str] = Field(min_length=1, max_length=20)
+    support: float = Field(ge=0, le=1)
+    confidence: float = Field(ge=0, le=1)
+    lift: float = Field(ge=0)
+
+
+class ExportIn(In):
+    rules: list[RuleIn] = Field(max_length=5000)
     discount_pct: float = Field(0.05, ge=0, lt=1)
 
 
 @app.post("/api/bundling/export")
 def export_combos(body: ExportIn, _: User = Depends(current_user)):
-    data = bundling.export_combos_xlsx(body.rules, body.discount_pct)
+    data = bundling.export_combos_xlsx([r.model_dump() for r in body.rules], body.discount_pct)
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": 'attachment; filename="combo_goi_y.xlsx"'})
 
@@ -440,7 +537,7 @@ def delete_fee(fid: int, admin: User = Depends(require_admin), db: Session = Dep
 
 
 # ---------- Pricing ----------
-class PricingIn(BaseModel):
+class PricingIn(In):
     category: str
     cost: float = Field(ge=0)
     shipping: float = Field(0, ge=0)            # phần shop chịu
@@ -479,33 +576,40 @@ def simulate(body: PricingIn, _: User = Depends(current_user), db: Session = Dep
         vol = fbs.volume_m3(body.length_cm, body.width_cm, body.height_cm)
         fbs_detail = fbs.fbs_cost_per_unit(body.weight_g, vol, body.cover_days, _fbs_fees(cfg))
         extra = fbs_detail["total"]
+    args = dict(voucher_rate=body.voucher_rate, extra=extra, return_rate=body.return_rate, return_cost=body.return_cost)
     try:
-        be = pricing.breakeven_price(body.cost, body.shipping, fees, body.voucher_rate, extra)
-        tp = pricing.target_price(body.cost, body.shipping, fees, body.target_margin, body.voucher_rate, extra)
+        be = pricing.breakeven_price(body.cost, body.shipping, fees, **args)
     except ValueError as e:
         raise HTTPException(422, str(e))
+    # Biên mục tiêu quá cao chỉ làm mất giá đề xuất, không chặn việc thử một giá người bán tự nhập
+    try:
+        tp = pricing.target_price(body.cost, body.shipping, fees, body.target_margin, **args)
+    except ValueError as e:
+        if not body.price:
+            raise HTTPException(422, f"{e}. Hãy giảm biên lợi nhuận mục tiêu hoặc nhập giá muốn thử.")
+        tp = None
     price = body.price or tp
     result = pricing.simulate(price, body.cost, body.shipping, fees, body.voucher_rate,
                               body.return_rate, body.return_cost, body.target_margin, extra)
-    return {"breakeven_price": round(be), "target_price": round(tp),
+    return {"breakeven_price": round(be), "target_price": None if tp is None else round(tp),
             "fee_effective_date": rule.effective_date.isoformat(), "simulation": result,
             "fbs": fbs_detail}
 
 
 # ---------- FBS ----------
-class Tier(BaseModel):
+class Tier(In):
     max_weight_g: float = Field(gt=0)
     fee: float = Field(ge=0)
 
 
-class FbsConfigIn(BaseModel):
+class FbsConfigIn(In):
     tiers: list[Tier] = Field(min_length=1)
     extra_per_500g: float = Field(0, ge=0)
     storage_per_m3_day: float = Field(0, ge=0)
     long_term_after_days: int = Field(90, ge=1, le=730)
     long_term_per_m3_day: float = Field(0, ge=0)
     inbound_per_unit: float = Field(0, ge=0)
-    effective_date: date = Field(default_factory=date.today)
+    effective_date: date = Field(default_factory=config.today_vn)
     note: str = ""
 
 
@@ -517,7 +621,7 @@ def _fbs_out(c: FbsConfig) -> dict:
 
 
 def _latest_fbs(db: Session) -> Optional[FbsConfig]:
-    return db.scalar(select(FbsConfig).where(FbsConfig.effective_date <= date.today())
+    return db.scalar(select(FbsConfig).where(FbsConfig.effective_date <= config.today_vn())
                      .order_by(FbsConfig.effective_date.desc(), FbsConfig.id.desc()))
 
 
@@ -565,7 +669,7 @@ def delete_fbs_config(cid: int, admin: User = Depends(require_admin), db: Sessio
     return {"ok": True}
 
 
-class CompareIn(BaseModel):
+class CompareIn(In):
     category: str
     price: float = Field(gt=0)
     cost: float = Field(ge=0)
@@ -593,6 +697,8 @@ def fbs_compare(body: CompareIn, _: User = Depends(current_user), db: Session = 
         raise HTTPException(404, "Chưa có biểu phí FBS, hãy nhờ Admin cấu hình")
     rate = rule.commission_rate + rule.payment_rate \
         + (rule.freeship_xtra_rate if body.freeship_xtra else 0) + (rule.voucher_xtra_rate if body.voucher_xtra else 0)
+    if rate >= 1:
+        raise HTTPException(422, f"Tổng phí sàn của ngành này là {rate:.0%}, không thể bán có lãi. Hãy báo Admin kiểm tra bảng phí.")
     vol = fbs.volume_m3(body.length_cm, body.width_cm, body.height_cm)
     res = fbs.compare(body.price, rate, rule.fixed_fee, body.cost, body.weight_g, vol, body.daily_sales,
                       body.cover_days, body.self_ship_cost, body.self_pack_cost, body.fbs_ship_cost,
@@ -602,32 +708,40 @@ def fbs_compare(body: CompareIn, _: User = Depends(current_user), db: Session = 
 
 
 @app.post("/api/fbs/plan")
-async def fbs_plan(file: UploadFile = File(...), lead_time_days: float = 7, cover_days: float = 30,
+def fbs_plan(file: UploadFile = File(...), lead_time_days: float = 7, cover_days: float = 30,
                    service_level: float = 0.95, user: User = Depends(current_user), db: Session = Depends(get_db)):
     if not (0 <= lead_time_days <= 120 and 1 <= cover_days <= 365 and service_level in fbs.Z_SCORE):
         raise HTTPException(422, "Tham số không hợp lệ: thời gian nhập kho 0-120 ngày, số ngày đủ bán 1-365, mức phục vụ 0.9/0.95/0.98/0.99")
+    content = _read_upload(file)
     try:
-        df = bundling.read_orders(await file.read(), file.filename or "")
-        item_col = bundling._find_col(df, bundling.ITEM_COLS)
+        df = bundling.read_orders(content, file.filename or "")
+        # Danh mục sản phẩm lưu theo SKU, nên có cột SKU thì dùng SKU; không có mới dùng tên sản phẩm
+        item_col = bundling._find_col(df, bundling.SKU_COLS) or bundling._find_col(df, bundling.ITEM_COLS)
         if not item_col:
             raise ValueError("Không tìm thấy cột tên sản phẩm hoặc SKU")
         table, n_days = fbs.daily_sales(df, item_col)
     except Exception as e:
         raise HTTPException(422, f"Không đọc được file đơn hàng: {e}")
-    prods = {p.sku: {"length_cm": p.length_cm, "width_cm": p.width_cm, "height_cm": p.height_cm, "stock": p.stock_fbs}
-             for p in db.scalars(select(Product).where(Product.user_id == user.id))}
+    # Khớp không phân biệt hoa/thường, dấu cách thừa hay dạng Unicode của chữ có dấu
+    key = lambda s: bundling.norm_text(s).casefold()
+    catalog = {key(p.sku): {"length_cm": p.length_cm, "width_cm": p.width_cm, "height_cm": p.height_cm,
+                            "stock": p.stock_fbs, "name": p.name}
+               for p in db.scalars(select(Product).where(Product.user_id == user.id))}
+    prods = {col: catalog[key(col)] for col in table.columns if key(col) in catalog}
     cfg = _latest_fbs(db)
     rows = fbs.plan_inventory(table, lead_time_days, cover_days, service_level,
                               stock={k: v["stock"] for k, v in prods.items()}, products=prods,
                               fees=_fbs_fees(cfg) if cfg else None)
     for r in rows:
         r["in_catalog"] = r["sku"] in prods
-    return {"n_days": n_days, "start": table.index.min().date().isoformat(), "end": table.index.max().date().isoformat(),
+        r["name"] = prods[r["sku"]]["name"] if r["in_catalog"] else None
+    return {"n_days": n_days, "item_column": str(item_col),
+            "start": table.index.min().date().isoformat(), "end": table.index.max().date().isoformat(),
             "long_term_after_days": cfg.long_term_after_days if cfg else None, "rows": rows}
 
 
 # ---------- Products ----------
-class ProductIn(BaseModel):
+class ProductIn(In):
     sku: str = Field(min_length=1, max_length=255)
     name: str = Field(min_length=1, max_length=255)
     cost: float = Field(0, ge=0)
@@ -665,8 +779,8 @@ def _check_sku(db: Session, user: User, sku: str, exclude: Optional[int] = None)
 
 @app.post("/api/products")
 def create_product(body: ProductIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _check_sku(db, user, body.sku.strip())
-    p = Product(user_id=user.id, **{**body.model_dump(), "sku": body.sku.strip()})
+    _check_sku(db, user, body.sku)
+    p = Product(user_id=user.id, **body.model_dump())
     db.add(p)
     db.commit()
     return _prod_out(p)
@@ -675,9 +789,9 @@ def create_product(body: ProductIn, user: User = Depends(current_user), db: Sess
 @app.put("/api/products/{pid}")
 def update_product(pid: int, body: ProductIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     p = _own_product(db, user, pid)
-    _check_sku(db, user, body.sku.strip(), exclude=pid)
+    _check_sku(db, user, body.sku, exclude=pid)
     for k, v in body.model_dump().items():
-        setattr(p, k, v.strip() if k == "sku" else v)
+        setattr(p, k, v)
     db.commit()
     return _prod_out(p)
 
@@ -713,14 +827,14 @@ def admin_users(_: User = Depends(require_admin), db: Session = Depends(get_db))
     shops = {s.owner_id: s for s in db.scalars(select(Shop).order_by(Shop.id.desc()))}
     saved = dict(db.execute(select(SavedItem.user_id, func.count()).group_by(SavedItem.user_id)).all())
     return [{"id": u.id, "email": u.email, "role": u.role, "is_active": u.is_active,
-             "created_at": u.created_at.isoformat(),
+             "created_at": _iso_utc(u.created_at),
              "shop": shops[u.id].name if u.id in shops else None,
              "category": shops[u.id].category if u.id in shops else None,
              "saved": saved.get(u.id, 0)}
             for u in db.scalars(select(User).order_by(User.id))]
 
 
-class UserPatch(BaseModel):
+class UserPatch(In):
     role: Optional[str] = Field(None, pattern="^(seller|admin)$")
     is_active: Optional[bool] = None
 
@@ -746,4 +860,4 @@ def admin_update_user(uid: int, body: UserPatch, admin: User = Depends(require_a
 def admin_audit(limit: int = 100, _: User = Depends(require_admin), db: Session = Depends(get_db)):
     rows = db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(max(1, min(limit, 500))))
     return [{"id": r.id, "actor": r.actor_email, "action": r.action, "detail": r.detail,
-             "created_at": r.created_at.isoformat()} for r in rows]
+             "created_at": _iso_utc(r.created_at)} for r in rows]

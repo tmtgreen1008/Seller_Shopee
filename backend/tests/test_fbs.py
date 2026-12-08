@@ -82,8 +82,9 @@ def test_plan_formulas():
     # A bán đều 2/ngày: σ=0, không cần tồn an toàn; cần 60 cho 30 ngày, đã có 100 -> không gửi thêm
     assert a["avg_daily"] == 2 and a["safety_stock"] == 0 and a["send_qty"] == 0 and a["days_of_stock_now"] == 50
     assert a["status"] == "ok"
-    # B: trung bình 0.5, σ=0.5, z=1.6449, L=4 -> an toàn = 1.6449*0.5*2 = 1.64 -> 2; gửi 0.5*30+1.64 = 16.64 -> 17
-    assert b["safety_stock"] == 2 and b["send_qty"] == 17 and b["status"] == "reorder"
+    # B: trung bình 0.5, σ=0.5, z=1.6449, L=4 -> an toàn = 1.6449*0.5*2 = 1.64 -> 2
+    # gửi = 0.5*(4 ngày chờ + 30 ngày đủ bán) + 1.64 = 18.64 -> 19
+    assert b["safety_stock"] == 2 and b["send_qty"] == 19 and b["status"] == "reorder"
 
 
 def test_plan_flags_long_term_risk():

@@ -33,7 +33,7 @@ export default function Bundling() {
     setError(''); setBusy('bench')
     const form = new FormData(); form.append('file', file)
     const list = supports.split(/[,;\s]+/).filter(Boolean).map((x) => Number(x) / 100)
-    if (list.some((x) => !(x > 0 && x <= 1))) { setBusy(''); return setError('Các mức support phải là số phần trăm lớn hơn 0 và không quá 100.') }
+    if (!list.length || list.length > 8 || list.some((x) => !(x >= 0.01 && x <= 1))) { setBusy(''); return setError('Nhập 1 đến 8 mức tần suất, mỗi mức từ 1% đến 100%. Dưới 1% Apriori chạy rất lâu.') }
     try { setBench(await api(`/bundling/benchmark?supports=${list.join(',')}`, { method: 'POST', form })) }
     catch (err) { setError(err.message) }
     finally { setBusy('') }
@@ -62,9 +62,9 @@ export default function Bundling() {
         </label>
 
         <div className="cols-2">
-          <Field label="Tần suất tối thiểu" hint="Tỷ lệ đơn chứa cả nhóm sản phẩm"><NumberInput value={p.support} onChange={(v) => setP({ ...p, support: v })} suffix="%" min={0.1} max={100} /></Field>
-          <Field label="Độ tin cậy tối thiểu" hint="Mua A thì bao nhiêu % mua thêm B"><NumberInput value={p.confidence} onChange={(v) => setP({ ...p, confidence: v })} suffix="%" max={100} /></Field>
-          <Field label="Lift tối thiểu" hint="Lớn hơn 1 nghĩa là mua cùng nhiều hơn ngẫu nhiên"><NumberInput value={p.lift} onChange={(v) => setP({ ...p, lift: v })} /></Field>
+          <Field label="Tần suất tối thiểu" hint="Tỷ lệ đơn chứa cả nhóm sản phẩm"><NumberInput value={p.support} onChange={(v) => setP({ ...p, support: v })} suffix="%" min={0.1} max={100} required /></Field>
+          <Field label="Độ tin cậy tối thiểu" hint="Mua A thì bao nhiêu % mua thêm B"><NumberInput value={p.confidence} onChange={(v) => setP({ ...p, confidence: v })} suffix="%" max={100} required /></Field>
+          <Field label="Lift tối thiểu" hint="Lớn hơn 1 nghĩa là mua cùng nhiều hơn ngẫu nhiên"><NumberInput value={p.lift} onChange={(v) => setP({ ...p, lift: v })} required /></Field>
         </div>
         {error && <Alert kind="bad">{error}</Alert>}
         <div className="row"><button className="btn" disabled={!!busy}>{busy === 'analyze' ? 'Đang phân tích…' : 'Tìm combo'}</button></div>

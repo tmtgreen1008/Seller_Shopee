@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { FileSpreadsheet, Upload } from 'lucide-react'
-import { api, pct, vnd } from '../api'
+import { api, fmtDate, pct, vnd } from '../api'
 import { useAuth } from '../auth'
 import { Alert, Empty, Field, NumberInput, PageHead } from '../ui'
 
@@ -189,7 +189,7 @@ function Plan() {
         <section className="panel">
           <div className="panel-head">
             <h2>Kế hoạch cho {data.rows.length} SKU</h2>
-            <small className="muted">Dữ liệu {data.n_days} ngày, {data.start} đến {data.end}</small>
+            <small className="muted">Dữ liệu {data.n_days} ngày, {fmtDate(data.start)} đến {fmtDate(data.end)}, khớp theo cột “{data.item_column}”</small>
           </div>
           <div className="row" style={{ marginBottom: 14, gap: 8 }}>
             {Object.entries(STATUS).map(([k, [cls, label]]) => counts[k] ? <span key={k} className={`badge ${cls}`}>{label}: {counts[k]}</span> : null)}
@@ -201,7 +201,7 @@ function Plan() {
               <tbody>
                 {data.rows.map((r) => (
                   <tr key={r.sku}>
-                    <td><b>{r.sku}</b></td>
+                    <td className="wrap"><b>{r.sku}</b>{r.name && r.name !== r.sku && <><br /><small className="muted">{r.name}</small></>}</td>
                     <td><span className={`badge ${STATUS[r.status][0]}`}>{STATUS[r.status][1]}</span></td>
                     <td className="r">{r.avg_daily}</td><td className="r">{r.on_hand}</td>
                     <td className="r">{r.days_of_stock_now === null ? '–' : `${r.days_of_stock_now} ngày`}</td>

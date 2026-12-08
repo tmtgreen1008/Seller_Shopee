@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Plus, Trash2, X } from 'lucide-react'
-import { api, fmtDate, vnd } from '../api'
+import { api, fmtDate, todayLocal, vnd } from '../api'
 import { Alert, Empty, Field, NumberInput, useToast } from '../ui'
 
-const today = () => new Date().toISOString().slice(0, 10)
 const blank = (prev) => prev ? {
-  ...prev, tiers: prev.tiers.map((t) => ({ ...t })), effective_date: today(), note: '',
+  ...prev, tiers: prev.tiers.map((t) => ({ ...t })), effective_date: todayLocal(), note: '',
 } : {
   tiers: [{ max_weight_g: 500, fee: 8000 }], extra_per_500g: 2000, storage_per_m3_day: 5000,
-  long_term_after_days: 90, long_term_per_m3_day: 15000, inbound_per_unit: 500, effective_date: today(), note: '',
+  long_term_after_days: 90, long_term_per_m3_day: 15000, inbound_per_unit: 500, effective_date: todayLocal(), note: '',
 }
 
 export default function AdminFbs() {
@@ -40,7 +39,7 @@ export default function AdminFbs() {
     catch (err) { setError(err.message) }
   }
 
-  const activeId = list.find((c) => c.effective_date <= today())?.id
+  const activeId = list.find((c) => c.effective_date <= todayLocal())?.id
 
   return (
     <>
@@ -88,7 +87,7 @@ export default function AdminFbs() {
         {list.length === 0 ? <Empty title="Chưa có biểu phí FBS">Người bán chưa thể tính phí FBS cho tới khi có ít nhất một phiên bản.</Empty> : list.map((c) => (
           <div className="hist" key={c.id} style={{ alignItems: 'flex-start' }}>
             <div>
-              <b>Hiệu lực từ {fmtDate(c.effective_date)}</b>{c.id === activeId && <span className="badge ok" style={{ marginLeft: 8 }}>Đang áp dụng</span>}{c.effective_date > today() && <span className="badge warn" style={{ marginLeft: 8 }}>Sắp áp dụng</span>}
+              <b>Hiệu lực từ {fmtDate(c.effective_date)}</b>{c.id === activeId && <span className="badge ok" style={{ marginLeft: 8 }}>Đang áp dụng</span>}{c.effective_date > todayLocal() && <span className="badge warn" style={{ marginLeft: 8 }}>Sắp áp dụng</span>}
               <div className="muted-2" style={{ fontSize: '.88rem', marginTop: 4 }}>
                 Xử lý: {c.tiers.map((t) => `≤${t.max_weight_g}g ${vnd(t.fee)}`).join(', ')}; thêm {vnd(c.extra_per_500g)}/500g.
                 Lưu kho {vnd(c.storage_per_m3_day)}/m³/ngày, sau {c.long_term_after_days} ngày thêm {vnd(c.long_term_per_m3_day)}. Nhập kho {vnd(c.inbound_per_unit)}/đơn vị.

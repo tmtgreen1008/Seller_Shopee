@@ -63,3 +63,6 @@ export const pct = (x, d = 1) => `${(x * 100).toFixed(d)}%`
 const asDate = (iso) => new Date(iso.length <= 10 ? iso + 'T00:00:00' : /Z|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + 'Z')
 export const fmtDate = (iso) => asDate(iso).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
 export const fmtDateTime = (iso) => asDate(iso).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+// Ngày hôm nay theo giờ máy người dùng, dạng YYYY-MM-DD (toISOString() là giờ UTC, lệch 7 tiếng ở Việt Nam)
+export const todayLocal = () => new Date().toLocaleDateString('sv')

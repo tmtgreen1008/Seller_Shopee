@@ -59,6 +59,8 @@ python scripts/gen_orders.py 20000 80 don_hang_gia_lap.csv
 ```
 Sau đó upload file ở tab **Combo** và bấm "Chạy so sánh". Dữ liệu này là giả lập, cần ghi rõ trong báo cáo.
 
+File đơn hàng nhận `.csv` (dấu phẩy hoặc chấm phẩy, UTF-8 hoặc UTF-16) và `.xlsx`, tối đa 10 MB và 200.000 dòng. Kế hoạch gửi kho ưu tiên cột SKU (ví dụ "SKU sản phẩm") để khớp với danh mục Sản phẩm; nếu file không có cột SKU thì khớp theo tên sản phẩm.
+
 ## Luồng sử dụng
 1. Đăng ký, khảo sát mức độ am hiểu và thiết lập shop (ngành hàng, Freeship/Voucher Xtra).
 2. Tổng quan: theo dõi hành trình 4 bước và các mục đã lưu.

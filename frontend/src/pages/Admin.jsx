@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, Pencil, Search, Trash2, X } from 'lucide-react'
-import { api, fmtDate, fmtDateTime, pct, vnd } from '../api'
+import { api, fmtDate, todayLocal, fmtDateTime, pct, vnd } from '../api'
 import { useAuth } from '../auth'
 import { Alert, Empty, Field, NumberInput, PageHead, useToast } from '../ui'
 import AdminFbs from './AdminFbs'
 
-const today = () => new Date().toISOString().slice(0, 10)
 const SEV = { high: ['bad', 'Nặng'], medium: ['warn', 'Vừa'], low: ['neutral', 'Nhẹ'] }
 
 /* ---------- Tổng quan ---------- */
@@ -49,13 +48,13 @@ function Overview() {
 }
 
 /* ---------- Bảng phí sàn ---------- */
-const FEE0 = { category: '', commission: 8, payment: 5, freeship: 6, voucher: 3, fixed_fee: 3000, effective_date: today(), note: '' }
+const fee0 = () => ({ category: '', commission: 8, payment: 5, freeship: 6, voucher: 3, fixed_fee: 3000, effective_date: todayLocal(), note: '' })
 const STATE = { active: ['ok', 'Đang áp dụng'], upcoming: ['warn', 'Sắp áp dụng'], history: ['neutral', 'Lịch sử'] }
 
 function Fees() {
   const toast = useToast()
   const [fees, setFees] = useState([])
-  const [fee, setFee] = useState(FEE0)
+  const [fee, setFee] = useState(fee0)
   const [showHistory, setShowHistory] = useState(false)
   const [error, setError] = useState('')
   const load = useCallback(() => api('/fees').then(setFees).catch((e) => setError(e.message)), [])
@@ -75,7 +74,7 @@ function Fees() {
         category: typed, commission_rate: n(fee.commission) / 100, payment_rate: n(fee.payment) / 100,
         freeship_xtra_rate: n(fee.freeship) / 100, voucher_xtra_rate: n(fee.voucher) / 100, fixed_fee: n(fee.fixed_fee),
         effective_date: fee.effective_date, note: fee.note } })
-      toast('Đã thêm dòng phí'); setFee({ ...FEE0, effective_date: fee.effective_date }); load()
+      toast('Đã thêm dòng phí'); setFee({ ...fee0(), effective_date: fee.effective_date }); load()
     } catch (err) { setError(err.message) }
   }
   async function remove(f) {
